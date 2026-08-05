@@ -83,6 +83,17 @@
 const API_BASE = '/api';
 let currentMode = 'login';
 
+async function loadPublicConfig() {
+  try {
+    const resp = await fetch(API_BASE + '/config/public');
+    const cfg = await resp.json();
+    if (!cfg.allow_registration) {
+      const tab = document.querySelector('.tab[data-mode="register"]');
+      if (tab) tab.style.display = 'none';
+    }
+  } catch (_) {}
+}
+
 // 登录后回跳地址（仅允许站内相对路径，防开放重定向）
 function nextUrl() {
   const n = new URLSearchParams(location.search).get('next');
@@ -160,8 +171,8 @@ async function handleSubmit(e) {
       }
     } else {
       // 注册
-      if (password.length < 6) {
-        showMsg('error', '密码至少6位');
+      if (password.length < 8) {
+        showMsg('error', '密码至少8位');
         btn.disabled = false;
         btn.textContent = '注 册';
         return;
@@ -187,6 +198,8 @@ function getRoleName(role) {
   const map = { individual: '普通用户', reviewer: '审核员', admin: '管理员', super_admin: '超级管理员' };
   return map[role] || role;
 }
+
+loadPublicConfig();
 
 // 已登录自动跳转
 (async function checkLogin() {

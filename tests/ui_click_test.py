@@ -139,6 +139,7 @@ def main():
             # 驳回不足10字应被前端拦截
             first = page.locator(".review-card[data-id]").first
             rid = first.get_attribute("data-id")
+            review_title = first.locator("h4").inner_text()
             page.fill(f"#comment-{rid}", "太短")
             first.locator(".btn-reject").click()
             time.sleep(1)
@@ -150,6 +151,8 @@ def main():
             time.sleep(1.5)
             gone = page.locator(f".review-card[data-id='{rid}']").count() == 0
             record("填写原因后驳回成功", gone)
+            history_updated = review_title in page.locator("#review-history-list").inner_text()
+            record("审核后历史自动刷新", history_updated)
         else:
             record("待审列表为空（跳过驳回交互）", True, "先触发采集可产生待审项")
         # 审核历史查询
@@ -195,7 +198,17 @@ def main():
         page.locator(".source-item").first.locator("button:has-text('测试')").click()
         time.sleep(12)
         shot(page, "source_tested")
-        record("资讯源连通性测试按钮", True, "结果以toast提示")
+        record("资讯源连通性测试按钮",
+               page.locator(".source-item").first.locator(".source-test-result").inner_text().strip() != "",
+               "结果显示在对应资讯源下方")
+        # 编辑改为页面内组件，不再使用浏览器 prompt
+        page.locator(".source-item").first.locator("button:has-text('编辑')").click()
+        time.sleep(0.5)
+        record("资讯源页面内编辑组件",
+               page.locator("#source-editor:not(.hidden)").count() == 1
+               and page.locator("#edit-source-name").input_value() != "")
+        shot(page, "source_editor")
+        page.locator("#source-editor button:has-text('关闭')").click()
 
         # ---------- 用户管理 ----------
         print("== 用户管理 ==")

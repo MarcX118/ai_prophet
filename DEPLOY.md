@@ -52,8 +52,9 @@
 
 编辑 `.env` 文件，**必须修改**：
 ```env
-LLM_API_KEY=sk-xxxxxxxxxxxxxxxx   # 替换为你的 DeepSeek API Key
-JWT_SECRET=改成一段随机字符串        # 建议用 openssl rand -hex 32 生成
+LLM_API_KEY=sk-xxxxxxxxxxxxxxxx      # 替换为你的 DeepSeek API Key
+DEFAULT_ADMIN_PASSWORD=一段强密码    # 初次启动前修改
+PUBLIC_BASE_URL=http://服务器IP:8080 # 企微卡片中的完整访问地址
 ```
 其他配置通常保持默认即可。
 
@@ -87,7 +88,7 @@ docker compose logs -f
 - 用户名：`admin`
 - 密码：`admin123`
 
-首次登录后请立刻进入"用户管理"修改密码。
+首次登录后请立刻进入“修改密码”页面更新密码。修改后所有既有会话都会失效。
 
 ### 5. 常用命令
 ```bash
@@ -144,8 +145,11 @@ compose 自定义网络的容器内置 DNS 没有上游服务器，容器内所�
 ### Q4: 如何推送到企业微信群？
 在企业微信群里添加「群机器人」，复制 Webhook URL，填入 `.env` 的 `WECHAT_WEBHOOK_URL=` 即可。每日早报会自动推送到群里。
 
-### Q5: 想切换到 PostgreSQL？
-将 `.env` 中的 `DATABASE_URL` 改成 PostgreSQL 连接串即可（例如 `postgresql+psycopg2://user:pass@host:5432/db`），并确保容器能访问到数据库；默认内置 SQLite，一般无需切换。
+### Q5: 是否支持 PostgreSQL？
+当前单容器版本以 SQLite 为正式且唯一支持的数据库，不再提供 PostgreSQL 部署路径。
+
+### Q6: 如何限制公开注册和跨域访问？
+设置 `ALLOW_REGISTRATION=false` 可关闭注册入口。系统默认仅允许同源访问；如确需独立前端跨域访问，可用逗号分隔配置 `CORS_ORIGINS=https://a.example.com,https://b.example.com`。
 
 ---
 

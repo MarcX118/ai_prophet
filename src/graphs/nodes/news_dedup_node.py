@@ -35,15 +35,17 @@ def _title_similarity(title1: str, title2: str) -> float:
 
 
 def _get_historical_urls_and_titles() -> Tuple[set, List[str]]:
-    """从 news_pool 获取最近7天的历史URL和标题，用于跨天去重"""
+    """从资讯池和全部审核记录获取最近7天历史，用于跨轮次去重。"""
     historical_urls: set = set()
     historical_titles: List[str] = []
     try:
         seven_days_ago: str = (datetime.datetime.now() - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
         with get_db() as db:
-            result = db.execute(text(
-                "SELECT url, title FROM news_pool WHERE created_at >= :days_ago"
-            ), {"days_ago": seven_days_ago + " 00:00:00"})
+            result = db.execute(text("""
+                SELECT url, title FROM news_pool WHERE created_at >= :days_ago
+                UNION ALL
+                SELECT url, title FROM review_queue WHERE created_at >= :days_ago
+            """), {"days_ago": seven_days_ago + " 00:00:00"})
             for row in result.fetchall():
                 url: str = str(row[0] or "")
                 title: str = str(row[1] or "")
@@ -65,8 +67,13 @@ def news_dedup_node(state: NewsDedupInput, config: RunnableConfig, runtime: Runt
     if not raw_news:
         return NewsDedupOutput(deduped_news=[])
 
-    # 获取历史数据用于跨天去重
-    historical_urls, historical_titles = _get_historical_urls_and_titles()
+    # 每日早报从本轮实际采集结果中选 TOP 10，只做批次内去重；
+    # 每小时增量采集继续与最近7天历史比对，避免重复入库和重复审核。
+    use_history = state.workflow_mode == "hourly_collect"
+    if use_history:
+        historical_urls, historical_titles = _get_historical_urls_and_titles()
+    else:
+        historical_urls, historical_titles = set(), []
 
     deduped: List[Dict[str, Any]] = []
     seen_urls: set = set(historical_urls)  # 初始化时包含历史URL
@@ -76,7 +83,7 @@ def news_dedup_node(state: NewsDedupInput, config: RunnableConfig, runtime: Runt
         if not url:
             continue
         if url in seen_urls:
-            logger.info(f"URL重复（含历史），跳过: {url[:80]}")
+            logger.info(f"URL重复（{'含历史' if use_history else '本轮'}），跳过: {url[:80]}")
             continue
 
         title: str = item.get("title", "")
@@ -90,8 +97,8 @@ def news_dedup_node(state: NewsDedupInput, config: RunnableConfig, runtime: Runt
                 is_dup = True
                 break
 
-        # 与历史标题比较
-        if not is_dup:
+        # 增量采集才与历史标题比较
+        if use_history and not is_dup:
             for hist_title in historical_titles:
                 sim = _title_similarity(title, hist_title)
                 if sim > 0.8:
@@ -103,5 +110,6 @@ def news_dedup_node(state: NewsDedupInput, config: RunnableConfig, runtime: Runt
             seen_urls.add(url)
             deduped.append(item)
 
-    logger.info(f"去重完成：{len(raw_news)} → {len(deduped)} 条（含跨天去重）")
+    mode_text = "本轮+历史7天" if use_history else "仅本轮"
+    logger.info(f"去重完成：{len(raw_news)} → {len(deduped)} 条（{mode_text}去重）")
     return NewsDedupOutput(deduped_news=deduped)

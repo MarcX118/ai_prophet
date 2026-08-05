@@ -42,6 +42,7 @@ RUN pip install --verbose --upgrade pip setuptools wheel && \
 COPY src/ /app/src/
 COPY static/ /app/static/
 COPY config/ /app/config/
+COPY assets/ /app/assets/
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN sed -i 's/\r$//' /app/docker-entrypoint.sh
 

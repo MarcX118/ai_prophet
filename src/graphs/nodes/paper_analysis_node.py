@@ -16,6 +16,14 @@ from graphs.state import PaperAnalysisInput, PaperAnalysisOutput
 logger = logging.getLogger(__name__)
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        logger.warning(f"{name} 配置无效，使用默认值 {default}")
+        return default
+
+
 def paper_analysis_node(state: PaperAnalysisInput, config: RunnableConfig, runtime: Runtime[Context]) -> PaperAnalysisOutput:
     """
     title: 论文分析
@@ -36,21 +44,65 @@ def paper_analysis_node(state: PaperAnalysisInput, config: RunnableConfig, runti
     sp: str = _cfg.get("sp", "")
     up: str = _cfg.get("up", "")
 
-    # 渲染用户提示词（截取前8000字符避免超token）
-    truncated_text: str = paper_text[:8000]
-    up_tpl = Template(up)
-    user_prompt: str = up_tpl.render({"paper_text": truncated_text})
-
     temperature: float = float(llm_config.get("temperature", 0.3))
     max_tokens: int = int(llm_config.get("max_completion_tokens", 8192))
+    up_tpl = Template(up)
 
-    # 调用大模型（使用通用LLM客户端，从环境变量读取模型配置）
-    analysis: str = chat_completion(
-        system_prompt=sp,
-        user_prompt=user_prompt,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+    # 长论文采用分块分析 + 汇总，避免旧版短文本截断造成正文缺失。
+    chunk_size: int = max(4000, _env_int("PAPER_CHUNK_SIZE", 12000))
+    max_chars: int = max(chunk_size, _env_int("PAPER_MAX_CHARS", 60000))
+    overlap: int = min(800, max(0, _env_int("PAPER_CHUNK_OVERLAP", 400)))
+    source_text: str = paper_text[:max_chars]
+
+    if len(source_text) <= chunk_size:
+        analysis = chat_completion(
+            system_prompt=sp,
+            user_prompt=up_tpl.render({"paper_text": source_text}),
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    else:
+        chunks: List[str] = []
+        start = 0
+        while start < len(source_text):
+            end = min(len(source_text), start + chunk_size)
+            chunks.append(source_text[start:end])
+            if end >= len(source_text):
+                break
+            start = end - overlap
+
+        partial_analyses: List[str] = []
+        total = len(chunks)
+        for index, chunk in enumerate(chunks, 1):
+            chunk_prompt = (
+                f"以下是论文第 {index}/{total} 部分。请提取本部分的研究问题、方法、"
+                "实验、关键数据、结论、局限和创新点，保留可用于最终综合的具体信息。\n\n"
+                + chunk
+            )
+            partial_analyses.append(chat_completion(
+                system_prompt=sp,
+                user_prompt=chunk_prompt,
+                temperature=temperature,
+                max_tokens=min(max_tokens, 4096),
+            ))
+
+        synthesis_prompt = (
+            "请将下面各部分分析综合成一份完整、去重、结构连贯的中文论文精析报告。"
+            "必须覆盖研究背景、核心问题、方法、实验与关键数据、创新点、局限性、"
+            "应用价值和通俗总结；不得虚构分段分析中没有的信息。\n\n"
+            + "\n\n===== 分段分析 =====\n\n".join(partial_analyses)
+        )
+        analysis = chat_completion(
+            system_prompt=sp,
+            user_prompt=synthesis_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+        if len(paper_text) > max_chars:
+            logger.warning(
+                f"论文文本共 {len(paper_text)} 字符，按 PAPER_MAX_CHARS={max_chars} 分析前部内容"
+            )
 
     logger.info(f"论文分析完成，共 {len(analysis)} 字符")
     return PaperAnalysisOutput(paper_analysis=analysis)

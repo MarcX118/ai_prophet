@@ -6,6 +6,7 @@ import logging
 import datetime
 import requests
 from typing import Any, List, Dict
+from urllib.parse import parse_qs, urlparse
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
@@ -28,45 +29,46 @@ def _absolute_url(path: str) -> str:
     return f"{base}{path}" if base else path
 
 
-def _build_morning_report_card(daily_report_url: str, filtered_news: List[Dict[str, Any]]) -> str:
-    """构建早报推送卡片（Markdown格式）"""
-    now_dt = datetime.datetime.now()
-    now_str: str = now_dt.strftime("%Y年%m月%d日")
-    weekday: str = ["一", "二", "三", "四", "五", "六", "日"][now_dt.weekday()]
+def _local_report_path(report_url: str) -> str:
+    """把工作流中的报告 URL 转换为容器内的本地文件路径。"""
+    from storage import get_file_path
 
-    lines: List[str] = []
-    lines.append(f"# 🤖 AI先知 · 每日技术早报")
-    lines.append(f"**{now_str}** 星期{weekday}")
-    lines.append("")
-    lines.append("---")
-    lines.append("")
+    url_path = urlparse(report_url).path if report_url.startswith("http") else report_url
+    return get_file_path(url_path) or ""
 
-    # 资讯速览（前5条）
-    lines.append("## 📋 今日速览")
-    for i, news in enumerate(filtered_news[:5], 1):
-        title_cn: str = str(news.get("title_cn", news.get("title", "无标题")))
-        importance: str = str(news.get("importance", "medium"))
-        icon: str = "🔥" if importance == "high" else ("📌" if importance == "medium" else "💡")
-        lines.append(f"{i}. {icon} {title_cn[:60]}")
-    lines.append("")
 
-    if len(filtered_news) > 5:
-        lines.append(f"> 共 **{len(filtered_news)}** 条资讯，更多详情请下载完整早报")
-        lines.append("")
+def _upload_file_to_wechat(webhook_url: str, file_path: str) -> str:
+    """上传文件到企微群机器人并返回用于文件消息的 media_id。"""
+    key = parse_qs(urlparse(webhook_url).query).get("key", [""])[0]
+    if not key:
+        raise ValueError("企微机器人 Webhook 中缺少 key 参数")
+    if not file_path or not os.path.isfile(file_path):
+        raise FileNotFoundError(f"早报 Word 文件不存在: {file_path or '(空路径)'}")
 
-    lines.append("---")
-    lines.append("")
-    full_url = _absolute_url(daily_report_url)
-    if full_url.startswith("http"):
-        lines.append(f"📥 [**点击下载完整早报 (Word)**]({full_url})")
-        lines.append("_（下载需登录系统账号）_")
-    else:
-        # 未配置 PUBLIC_BASE_URL：给文字指引，避免出现点不开的相对链接
-        lines.append("📥 完整早报 (Word)：请登录系统 →「历史早报」页面下载")
-    lines.append("")
-    lines.append(f"_{_get_current_time()} · 由AI先知智能体自动生成_")
-
-    return "\n".join(lines)
+    upload_url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/upload_media"
+    filename = os.path.basename(file_path)
+    with open(file_path, "rb") as report_file:
+        response = requests.post(
+            upload_url,
+            params={"key": key, "type": "file"},
+            files={
+                "media": (
+                    filename,
+                    report_file,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            timeout=30,
+        )
+    if response.status_code != 200:
+        raise RuntimeError(f"企微文件上传 HTTP {response.status_code}")
+    data: Dict[str, Any] = response.json()
+    media_id = str(data.get("media_id", ""))
+    if data.get("errcode") != 0 or not media_id:
+        raise RuntimeError(
+            f"企微文件上传失败: errcode={data.get('errcode')} {data.get('errmsg', '')}"
+        )
+    return media_id
 
 
 def _build_paper_report_card(paper_report_url: str, paper_analysis: str) -> str:
@@ -100,7 +102,8 @@ def _build_review_alert_card(item: Dict[str, Any]) -> str:
     """构建单条审核提醒卡片（推送到审核群，引导审核员到Web审核台处理。
     企微群机器人为单向推送通道，审核操作在系统审核台完成闭环）"""
     title: str = str(item.get("title_cn", item.get("title", "无标题")))
-    reason: str = str(item.get("audit_reason", item.get("fact_reason", "内容存疑")))
+    reason: str = str(item.get("audit_reason") or item.get("fact_reason") or "内容存疑")
+    audit_level: str = str(item.get("audit_level", "存疑"))
     item_id: int = int(item.get("id", 0))
     snippet: str = str(item.get("snippet_cn", item.get("snippet", "")))
     site_name: str = str(item.get("site_name", "未知来源"))
@@ -109,7 +112,7 @@ def _build_review_alert_card(item: Dict[str, Any]) -> str:
     icon: str = "🔥" if importance == "high" else ("📌" if importance == "medium" else "💡")
 
     lines: List[str] = []
-    lines.append(f"# ⚠️ 人工审核小助手 · 内容审核通知")
+    lines.append(f"# ⚠️ 人工审核小助手 · {audit_level}内容通知")
     lines.append("")
     lines.append(f"{icon} **{title}**")
     lines.append("")
@@ -117,7 +120,8 @@ def _build_review_alert_card(item: Dict[str, Any]) -> str:
         lines.append(f"> {snippet[:200]}")
         lines.append("")
     lines.append(f"**来源**: {source}")
-    lines.append(f"**存疑原因**: {reason}")
+    lines.append(f"**审核级别**: {audit_level}")
+    lines.append(f"**审核原因**: {reason}")
     lines.append(f"**编号**: #{item_id}")
     lines.append("")
     lines.append("---")
@@ -161,16 +165,30 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
 
     push_messages: list[dict[str, Any]] = []
 
-    # 每日早报推送（只发早报主群；增量采集不发摘要，避免每小时打扰主群，
-    # 增量场景只把存疑内容推到审核群）
+    # 每日早报仅发送一条企微原生 Word 文件消息；增量采集不推早报。
     is_incremental: bool = state.trigger_source == "incremental"
     if state.daily_report_url and webhook_url and not is_incremental:
         filtered_news: List[Dict[str, Any]] = state.filtered_news
-        msg_content: str = _build_morning_report_card(state.daily_report_url, filtered_news)
+        passed_urls = {
+            str(item.get("url", ""))
+            for item in state.audit_results
+            if item.get("url")
+            and item.get("audit_level", "通过") not in ("存疑", "有害")
+            and item.get("fact_check", "通过") != "存疑"
+        }
+        report_count = min(
+            10,
+            sum(
+                1 for item in filtered_news
+                if not state.audit_results or str(item.get("url", "")) in passed_urls
+            ),
+        )
         push_messages.append({
-            "target": "main",
+            "target": "main-file",
             "webhook_url": webhook_url,
-            "payload": {"msgtype": "markdown", "markdown": {"content": msg_content}}
+            "file_path": _local_report_path(state.daily_report_url),
+            "daily_report_url": state.daily_report_url,
+            "news_count": report_count,
         })
 
     # 论文分析报告推送
@@ -188,7 +206,9 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
     if not review_items:
         review_items = [
             item for item in state.audit_results
-            if isinstance(item, dict) and (item.get("audit_level") == "存疑" or item.get("fact_check") == "存疑")
+            if isinstance(item, dict) and (
+                item.get("audit_level") in ("存疑", "有害") or item.get("fact_check") == "存疑"
+            )
         ]
 
     if review_items and review_webhook_url:
@@ -224,6 +244,10 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
         last_error: str = ""
         for attempt in range(1, max_attempts + 1):
             try:
+                if "file_path" in msg:
+                    file_path = str(msg.get("file_path", ""))
+                    media_id = _upload_file_to_wechat(target_url, file_path)
+                    payload = {"msgtype": "file", "file": {"media_id": media_id}}
                 resp = requests.post(
                     target_url,
                     json=payload,
@@ -247,6 +271,18 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
 
         if pushed:
             success_count += 1
+            daily_report_url = str(msg.get("daily_report_url", ""))
+            if daily_report_url:
+                try:
+                    from database import record_daily_report_pushed
+                    saved_report = record_daily_report_pushed(
+                        daily_report_url,
+                        int(msg.get("news_count", 0) or 0),
+                    )
+                    if saved_report:
+                        logger.info("已保存企微推送早报副本记录: %s", daily_report_url)
+                except Exception as e:
+                    logger.error("保存历史早报记录失败: %s", e, exc_info=True)
         else:
             fail_count += 1
             logger.error(

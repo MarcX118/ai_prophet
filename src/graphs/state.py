@@ -24,6 +24,7 @@ class GlobalState(BaseModel):
     news_sources_config: Optional[dict] = Field(default=None, description="自定义资讯源配置")
     raw_news: List[dict] = Field(default=[], description="原始采集资讯列表")
     deduped_news: List[dict] = Field(default=[], description="去重后资讯列表")
+    precheck_review_items: List[dict] = Field(default=[], description="排序前预检产生的存疑条目")
     filtered_news: List[dict] = Field(default=[], description="筛选排序后资讯列表")
     translated_news: List[dict] = Field(default=[], description="翻译后的资讯列表（中文标题+摘要）")
     audit_results: List[dict] = Field(default=[], description="审核结果列表")
@@ -66,6 +67,7 @@ class GlobalState(BaseModel):
 class GraphInput(BaseModel):
     """工作流入口输入"""
     workflow_mode: str = Field(default="daily_news", description="工作流模式：daily_news/paper_analysis/manual_review/ops_monitor/review_interact/hourly_collect")
+    run_id: str = Field(default="", description="任务执行记录ID")
     search_keywords: List[str] = Field(default=[], description="搜索关键词（daily_news/hourly_collect模式）")
     news_sources_config: Optional[dict] = Field(default=None, description="自定义资讯源配置")
     paper_file: Optional[File] = Field(default=None, description="论文文件（paper_analysis模式）")
@@ -104,6 +106,8 @@ class NewsCollectInput(BaseModel):
     """资讯采集节点输入"""
     search_keywords: List[str] = Field(default=[], description="搜索关键词列表")
     news_sources_config: Optional[dict] = Field(default=None, description="自定义资讯源配置")
+    run_id: str = Field(default="", description="任务执行记录ID")
+    workflow_mode: str = Field(default="daily_news", description="daily_news/hourly_collect")
 
 
 class NewsCollectOutput(BaseModel):
@@ -114,11 +118,23 @@ class NewsCollectOutput(BaseModel):
 class NewsDedupInput(BaseModel):
     """资讯去重节点输入"""
     raw_news: List[dict] = Field(default=[], description="原始资讯列表")
+    workflow_mode: str = Field(default="daily_news", description="daily_news 仅本轮去重，hourly_collect 同时跨历史去重")
 
 
 class NewsDedupOutput(BaseModel):
     """资讯去重节点输出"""
     deduped_news: List[dict] = Field(default=[], description="去重后资讯列表")
+
+
+class NewsPrecheckInput(BaseModel):
+    """资讯排序前内容安全预检输入"""
+    deduped_news: List[dict] = Field(default=[], description="去重后资讯列表")
+
+
+class NewsPrecheckOutput(BaseModel):
+    """资讯排序前内容安全预检输出"""
+    deduped_news: List[dict] = Field(default=[], description="仅保留通过预检、可参与排序的资讯")
+    precheck_review_items: List[dict] = Field(default=[], description="已转人工复核的存疑资讯")
 
 
 class NewsFilterInput(BaseModel):
@@ -156,6 +172,7 @@ class FactCheckInput(BaseModel):
     """事实校验节点输入"""
     audit_results: List[dict] = Field(default=[], description="审核结果列表")
     filtered_news: List[dict] = Field(default=[], description="筛选后资讯列表（含翻译）")
+    precheck_review_items: List[dict] = Field(default=[], description="排序前预检产生的存疑条目")
     review_webhook_url: str = Field(default="", description="审核群Webhook地址")
 
 
@@ -175,6 +192,9 @@ class ClassifyRouteInput(BaseModel):
 class DailyReportGenInput(BaseModel):
     """早报生成节点输入"""
     news_pool: List[dict] = Field(default=[], description="待发池：已通过审核的资讯列表")
+    filtered_news: List[dict] = Field(default=[], description="本轮采集、筛选并翻译后的资讯")
+    audit_results: List[dict] = Field(default=[], description="本轮资讯审核结果")
+    workflow_mode: str = Field(default="daily_news", description="daily_news/hourly_collect")
 
 
 class DailyReportGenOutput(BaseModel):

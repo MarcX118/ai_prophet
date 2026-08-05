@@ -3,7 +3,7 @@
     {
       "name": "arXiv CS.AI",
       "type": "rss",
-      "url": "http://export.arxiv.org/rss/cs.AI",
+      "url": "https://rss.arxiv.org/rss/cs.AI",
       "enabled": true,
       "max_items": 10,
       "description": "arXiv 人工智能领域最新论文"
@@ -11,46 +11,98 @@
     {
       "name": "arXiv CS.CL",
       "type": "rss",
-      "url": "http://export.arxiv.org/rss/cs.CL",
+      "url": "https://rss.arxiv.org/rss/cs.CL",
       "enabled": true,
       "max_items": 10,
-      "description": "arXiv 计算语言学/LLM领域最新论文"
+      "description": "arXiv 计算语言学与大模型论文"
     },
     {
-      "name": "arXiv CS.LG",
+      "name": "ACL Anthology Papers",
       "type": "rss",
-      "url": "http://export.arxiv.org/rss/cs.LG",
+      "url": "https://aclanthology.org/papers/index.xml",
       "enabled": true,
       "max_items": 10,
-      "description": "arXiv 机器学习领域最新论文"
+      "description": "ACL Anthology 官方最新论文"
     },
     {
-      "name": "Reddit MachineLearning",
+      "name": "ICML Official Blog",
       "type": "rss",
-      "url": "https://www.reddit.com/r/MachineLearning/.rss",
-      "enabled": false,
+      "url": "https://blog.icml.cc/feed/",
+      "enabled": true,
       "max_items": 10,
-      "description": "Reddit 机器学习社区热门讨论"
+      "description": "ICML 官方会议动态"
     },
     {
-      "name": "Hacker News Top",
+      "name": "NeurIPS Official Blog",
+      "type": "rss",
+      "url": "https://blog.neurips.cc/feed/",
+      "enabled": true,
+      "max_items": 10,
+      "description": "NeurIPS 官方会议动态"
+    },
+    {
+      "name": "Reddit r/MachineLearning",
+      "type": "rss",
+      "url": "https://www.reddit.com/r/MachineLearning/top.rss?t=day",
+      "enabled": true,
+      "max_items": 10,
+      "description": "Reddit 机器学习热门讨论"
+    },
+    {
+      "name": "Reddit r/LocalLLaMA",
+      "type": "rss",
+      "url": "https://www.reddit.com/r/LocalLLaMA/top.rss?t=day",
+      "enabled": true,
+      "max_items": 10,
+      "description": "Reddit 本地大模型热门讨论"
+    },
+    {
+      "name": "Hacker News",
       "type": "api",
       "url": "https://hacker-news.firebaseio.com/v0/topstories.json",
-      "enabled": false,
+      "enabled": true,
       "max_items": 10,
       "description": "Hacker News 热门科技资讯"
     },
     {
-      "name": "AI前沿搜索",
-      "type": "web_search",
-      "keywords": [
-        "AI artificial intelligence latest breakthroughs 2024",
-        "large language model LLM research 2024",
-        "machine learning new architecture paper"
-      ],
+      "name": "OpenAI News",
+      "type": "rss",
+      "url": "https://openai.com/news/rss.xml",
       "enabled": true,
-      "max_items": 5,
-      "description": "通过搜索引擎获取AI前沿资讯"
+      "max_items": 10,
+      "description": "OpenAI 官方新闻与研究动态"
+    },
+    {
+      "name": "36氪",
+      "type": "rss",
+      "url": "https://36kr.com/feed",
+      "enabled": true,
+      "max_items": 10,
+      "description": "36氪科技与商业资讯"
+    },
+    {
+      "name": "InfoQ中文",
+      "type": "rss",
+      "url": "https://www.infoq.cn/feed.xml",
+      "enabled": true,
+      "max_items": 10,
+      "description": "InfoQ 中文技术资讯"
+    },
+    {
+      "name": "Google DeepMind",
+      "type": "rss",
+      "url": "https://deepmind.google/blog/rss.xml",
+      "enabled": true,
+      "max_items": 10,
+      "description": "Google DeepMind 官方研究动态"
+    },
+    {
+      "name": "GitHub AI & ML",
+      "type": "rss",
+      "url": "https://github.blog/ai-and-ml/feed/",
+      "enabled": true,
+      "max_items": 10,
+      "description": "GitHub AI 与机器学习开发动态"
     }
   ],
   "global": {

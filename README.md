@@ -13,6 +13,9 @@ docker compose up -d
 # 浏览器打开 http://localhost:8080  默认账号 admin / admin123（登录后请立即修改）
 ```
 
+部署前请将 `.env.example` 复制为 `.env`，至少填写 `LLM_API_KEY`，并修改
+`DEFAULT_ADMIN_PASSWORD`。当前正式架构为 FastAPI + SQLite 单容器。
+
 完整部署说明（配置项、数据备份、常见问题）见 [DEPLOY.md](DEPLOY.md)。
 
 ## 本地开发运行

@@ -12,7 +12,12 @@ from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
 from llm_client import chat_completion_with_json
 from graphs.state import FactCheckInput, FactCheckOutput
-from database import insert_news_pool, insert_review_queue, get_review_queue_by_url
+from database import (
+    get_review_queue_by_url,
+    insert_news_pool,
+    insert_review_queue,
+    record_content_audits,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +64,15 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
     """
     audit_results: List[Dict[str, Any]] = state.audit_results
     filtered_news: List[Dict[str, Any]] = state.filtered_news
+    precheck_review_items: List[Dict[str, Any]] = list(
+        getattr(state, "precheck_review_items", []) or [])
 
     if not audit_results:
-        return FactCheckOutput(audit_results=[], audit_status="通过", review_items=[])
+        return FactCheckOutput(
+            audit_results=[],
+            audit_status="存疑" if precheck_review_items else "通过",
+            review_items=precheck_review_items,
+        )
 
     # 读取配置文件
     cfg_file: str = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "..", "config", "fact_check_llm_cfg.json")
@@ -77,39 +88,34 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
         if item.get("audit_level") != "有害"
     ]
 
-    if not check_items:
-        return FactCheckOutput(audit_results=audit_results, audit_status="有害", review_items=[])
-
-    items_json: str = json.dumps(check_items, ensure_ascii=False)
-    up_tpl = Template(up)
-    user_prompt: str = up_tpl.render({"audit_items": items_json})
-
-    temperature: float = float(llm_config.get("temperature", 0.3))
-    max_tokens: int = int(llm_config.get("max_completion_tokens", 4096))
-
-    # 调用大模型
     fact_results: List[Dict[str, Any]] = []
-    try:
-        result = chat_completion_with_json(
-            system_prompt=sp,
-            user_prompt=user_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        if isinstance(result, list):
-            fact_results = result
-        elif isinstance(result, dict) and "items" in result:
-            fact_results = result["items"]
-    except Exception as e:
-        logger.error(f"事实校验LLM调用失败: {e}")
+    if check_items:
+        items_json: str = json.dumps(check_items, ensure_ascii=False)
+        up_tpl = Template(up)
+        user_prompt: str = up_tpl.render({"audit_items": items_json})
+        temperature: float = float(llm_config.get("temperature", 0.3))
+        max_tokens: int = int(llm_config.get("max_completion_tokens", 4096))
+        try:
+            result = chat_completion_with_json(
+                system_prompt=sp,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            if isinstance(result, list):
+                fact_results = result
+            elif isinstance(result, dict) and "items" in result:
+                fact_results = result["items"]
+        except Exception as e:
+            logger.error(f"事实校验LLM调用失败: {e}")
 
-    if fact_results:
-        for i, item in enumerate(audit_results):
-            if i < len(fact_results):
-                fc: Dict[str, Any] = fact_results[i]
+    if check_items and fact_results:
+        # LLM输入已排除有害项，必须按 check_items 对齐，不能按原批次下标回填。
+        for item, fc in zip(check_items, fact_results):
+            if isinstance(fc, dict):
                 item["fact_check"] = fc.get("fact_check", "通过")
                 item["fact_reason"] = fc.get("reason", "")
-    else:
+    elif check_items:
         # 校验失败不放行：全部转"待核实"（存疑）进人工审核，禁止直接推送
         logger.error("事实校验不可用（LLM失败或返回为空），本批全部转待核实，不直接推送")
         try:
@@ -128,6 +134,11 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
         url: str = news.get("url", "")
         if url:
             news_index[url] = news
+
+    try:
+        record_content_audits(audit_results, news_index)
+    except Exception as e:
+        logger.warning(f"写入内容安全审计日志失败: {e}")
 
     passed_items: List[Dict[str, Any]] = []
     flagged_items: List[Dict[str, Any]] = []
@@ -154,16 +165,27 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
                 rel_score = float(news.get("relevance_score", 0.5) or 0.5)
             except (ValueError, TypeError):
                 rel_score = 0.5
-            # 字段映射：优先中文翻译（title_cn/snippet_cn），关键词并入摘要（需求1000082/1000096）
-            keywords = news.get("keywords") or []
-            kw_str = " | 关键词: " + "、".join(keywords[:5]) if keywords else ""
+            # 日报关键词只允许使用采集阶段从受控标签库选出的标签。
+            tags = list(news.get("tags") or [])
+            kw_str = " | 关键词: " + "、".join(tags[:6]) if tags else ""
+            published_at = str(news.get("published_at") or news.get("publish_time") or "")
+            try:
+                original_date = datetime.datetime.fromisoformat(
+                    published_at.replace("Z", "+00:00")
+                ).date().isoformat() if published_at else datetime.date.today().isoformat()
+            except (ValueError, TypeError):
+                published_at = ""
+                original_date = datetime.date.today().isoformat()
             pool_data: Dict[str, Any] = {
                 "url": url,
                 "title": str(news.get("title_cn") or news.get("title") or item.get("title", "")),
                 "summary": str(news.get("snippet_cn") or news.get("snippet", "")) + kw_str,
                 "source": str(news.get("site_name", "")),
                 "relevance_score": rel_score,
-                "news_date": datetime.date.today().isoformat(),
+                "authors": str(news.get("authors") or ""),
+                "tags": tags,
+                "published_at": published_at,
+                "news_date": original_date,
             }
             try:
                 insert_news_pool(pool_data)
@@ -171,7 +193,8 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
             except Exception as e:
                 logger.warning(f"写入待发池失败: {e}")
 
-        for item in flagged_items:
+        review_candidates = flagged_items
+        for item in review_candidates:
             url: str = item.get("url", "")
             news = news_index.get(url, {})
             try:
@@ -192,9 +215,17 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
                 "snippet_cn": str(news.get("snippet_cn", "")),
                 "site_name": source_name,
                 "source": source_name,
+                "authors": str(news.get("authors") or ""),
+                "tags": list(news.get("tags") or []),
+                "published_at": str(news.get("published_at") or news.get("publish_time") or ""),
                 "importance": str(news.get("importance", "medium")),
+                "relevance_score": news.get("relevance_score", 0.5),
                 "audit_level": str(item.get("audit_level", "存疑")),
-                "audit_reason": str(item.get("audit_reason", item.get("fact_reason", ""))),
+                "audit_reason": str(item.get("audit_reason") or item.get("fact_reason") or "内容安全规则命中"),
+                "matched_words": list(item.get("matched_words") or []),
+                "matches": list(item.get("matches") or []),
+                "fact_check": str(item.get("fact_check") or ""),
+                "fact_reason": str(item.get("fact_reason") or ""),
                 "review_status": "pending",
             }
             try:
@@ -214,12 +245,13 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
     except Exception as e:
         logger.error(f"数据库操作失败: {e}")
 
-    review_items: List[Dict[str, Any]] = flagged_items
+    # 仅存疑项进入人工审核；有害项自动剔除，只保留内容安全审计记录。
+    review_items: List[Dict[str, Any]] = precheck_review_items + flagged_items
 
-    if harmful_items:
-        audit_status: str = "有害"
-    elif flagged_items:
-        audit_status = "存疑"
+    if review_items:
+        audit_status: str = "存疑"
+    elif harmful_items:
+        audit_status = "有害"
     else:
         audit_status = "通过"
 

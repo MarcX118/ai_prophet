@@ -16,6 +16,67 @@ from graphs.state import NewsTranslateInput, NewsTranslateOutput
 logger = logging.getLogger(__name__)
 
 
+def _has_chinese(value: Any) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff]", str(value or "")))
+
+
+def _controlled_tags(value: Any) -> List[str]:
+    """规范化采集阶段从受控标签库选出的标签，禁止用 LLM 临时关键词替代。"""
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            value = parsed if isinstance(parsed, list) else [value]
+        except (json.JSONDecodeError, TypeError):
+            value = re.split(r"[,，、|]", value)
+    if not isinstance(value, list):
+        return []
+    tags: List[str] = []
+    for tag in value:
+        clean = str(tag or "").strip()
+        if clean and clean not in tags:
+            tags.append(clean)
+    return tags
+
+
+def _translation_items(result: Any) -> List[Dict[str, Any]]:
+    items = result.get("items") if isinstance(result, dict) else result
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _reconcile_translations(
+    original_items: List[Dict[str, Any]], translated_items: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """按 URL 一一对账，保证不因模型重排、漏项或额外返回而串条/漏条。"""
+    translations_by_url: Dict[str, Dict[str, Any]] = {}
+    valid_urls = {str(item.get("url") or "").strip() for item in original_items}
+    for translated in translated_items:
+        url = str(translated.get("url") or "").strip()
+        if url and url in valid_urls and url not in translations_by_url:
+            translations_by_url[url] = translated
+
+    reconciled: List[Dict[str, Any]] = []
+    for original in original_items:
+        enriched = dict(original)
+        url = str(original.get("url") or "").strip()
+        translated = translations_by_url.get(url, {})
+        original_title = str(original.get("title") or "").strip()
+        original_snippet = str(original.get("snippet") or "").strip()
+        title_cn = str(translated.get("title") or "").strip()
+        snippet_cn = str(translated.get("snippet") or "").strip()
+        title_valid = _has_chinese(title_cn)
+        snippet_valid = _has_chinese(snippet_cn)
+
+        # LLM 不可用时不伪造译文；保留原文并明确标识降级，且仍保证每条输入均有输出。
+        enriched["title_cn"] = title_cn if title_valid else f"AI资讯｜{original_title or '无标题'}"
+        enriched["snippet_cn"] = snippet_cn if snippet_valid else f"原文摘要：{original_snippet or '暂无摘要'}"
+        enriched["translation_degraded"] = not (title_valid and snippet_valid)
+        tags = _controlled_tags(original.get("tags"))
+        enriched["tags"] = tags
+        enriched["keywords"] = tags  # 兼容旧字段；值只来自受控标签库
+        reconciled.append(enriched)
+    return reconciled
+
+
 def news_translate_node(state: NewsTranslateInput, config: RunnableConfig, runtime: Runtime[Context]) -> NewsTranslateOutput:
     """
     title: 专业翻译
@@ -53,45 +114,16 @@ def news_translate_node(state: NewsTranslateInput, config: RunnableConfig, runti
             temperature=temperature,
             max_tokens=max_tokens,
         )
-        if isinstance(result, list):
-            translated_news = result
-        elif isinstance(result, dict) and "items" in result:
-            translated_news = result["items"]
+        translated_news = _translation_items(result)
     except Exception as e:
         logger.warning(f"翻译LLM调用失败，使用原文: {e}")
 
-    # 如果LLM返回为空，回填原文
-    if not translated_news:
-        for item in filtered_news:
-            translated_news.append({
-                "title": item.get("title", ""),
-                "title_en": item.get("title", ""),
-                "snippet": item.get("snippet", ""),
-                "snippet_en": item.get("snippet", ""),
-                "url": item.get("url", ""),
-                "site_name": item.get("site_name", ""),
-                "importance": item.get("importance", "medium"),
-            })
+    enriched_news = _reconcile_translations(filtered_news, translated_news)
+    translated_for_audit = [
+        {**item, "title": item["title_cn"], "snippet": item["snippet_cn"]}
+        for item in enriched_news
+    ]
 
-    # 将翻译结果回填到filtered_news中
-    enriched_news: List[Dict[str, Any]] = []
-    for i, item in enumerate(filtered_news):
-        enriched_item: Dict[str, Any] = dict(item)
-        if i < len(translated_news):
-            t_item: Dict[str, Any] = translated_news[i]
-            trans_title: str = t_item.get("title", "")
-            orig_title: str = item.get("title", "")
-            enriched_item["title_cn"] = trans_title if trans_title else orig_title
-
-            trans_snippet: str = t_item.get("snippet", "")
-            orig_snippet: str = item.get("snippet", "")
-            enriched_item["snippet_cn"] = trans_snippet if trans_snippet else orig_snippet
-            enriched_item["keywords"] = t_item.get("keywords") or []
-        else:
-            enriched_item["title_cn"] = item.get("title", "")
-            enriched_item["snippet_cn"] = item.get("snippet", "")
-            enriched_item["keywords"] = []
-        enriched_news.append(enriched_item)
-
-    logger.info(f"翻译完成，共 {len(translated_news)} 条资讯")
-    return NewsTranslateOutput(translated_news=translated_news, filtered_news=enriched_news)
+    degraded = sum(bool(item.get("translation_degraded")) for item in enriched_news)
+    logger.info("翻译完成并按URL对账：输入 %s 条，输出 %s 条，降级 %s 条", len(filtered_news), len(enriched_news), degraded)
+    return NewsTranslateOutput(translated_news=translated_for_audit, filtered_news=enriched_news)

@@ -1,7 +1,9 @@
 // AI先知情报助手 - 前端API封装与应用逻辑（零CDN依赖）
 const API_BASE = '/api';
 let currentUser = null;
-let currentPage = 'dashboard';
+let currentPage = '';
+let dashboardRefreshTimer = null;
+let dashboardRefreshBusy = false;
 
 // ====== API封装 ======
 async function api(url, options = {}) {
@@ -24,7 +26,9 @@ async function checkAuth() {
     document.getElementById('userDisplayName').textContent = currentUser.username;
     document.getElementById('userRoleBadge').textContent = getRoleName(currentUser.role);
     showAppropriateMenu();
-    navigateTo('dashboard');
+    const initialPage = ['admin', 'super_admin'].includes(currentUser.role) ? 'dashboard' :
+      (currentUser.role === 'reviewer' ? 'review' : 'paper');
+    navigateTo(initialPage);
     return true;
   } catch (e) {
     window.location.href = '/login.html';
@@ -44,16 +48,22 @@ function getRoleName(role) {
 
 function showAppropriateMenu() {
   const role = currentUser.role;
-  document.getElementById('menu-paper').style.display = 'block';
-  document.getElementById('menu-reports').style.display = 'block';
-  document.getElementById('menu-review').style.display = (['reviewer', 'admin', 'super_admin'].includes(role)) ? 'block' : 'none';
-  document.getElementById('menu-words').style.display = (['admin', 'super_admin'].includes(role)) ? 'block' : 'none';
-  document.getElementById('menu-sources').style.display = (['admin', 'super_admin'].includes(role)) ? 'block' : 'none';
-  document.getElementById('menu-users').style.display = role === 'super_admin' ? 'block' : 'none';
+  const isAdmin = ['admin', 'super_admin'].includes(role);
+  document.getElementById('menu-dashboard').style.display = isAdmin ? 'flex' : 'none';
+  document.getElementById('menu-paper').style.display = 'flex';
+  document.getElementById('menu-reports').style.display = 'flex';
+  document.getElementById('menu-review').style.display = (['reviewer', 'admin', 'super_admin'].includes(role)) ? 'flex' : 'none';
+  document.getElementById('menu-words').style.display = isAdmin ? 'flex' : 'none';
+  document.getElementById('menu-sources').style.display = isAdmin ? 'flex' : 'none';
+  document.getElementById('menu-users').style.display = role === 'super_admin' ? 'flex' : 'none';
+  document.getElementById('menu-profile').style.display = 'flex';
 }
 
 // ====== 页面导航 ======
 function navigateTo(page) {
+  if (page === 'dashboard' && currentUser && !['admin', 'super_admin'].includes(currentUser.role)) {
+    page = currentUser.role === 'reviewer' ? 'review' : 'paper';
+  }
   currentPage = page;
   document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
   document.querySelectorAll('.menu-item').forEach(m => m.classList.remove('active'));
@@ -74,7 +84,7 @@ function loadPageData(page) {
     case 'words': loadSensitiveWords(); break;
     case 'sources': loadNewsSources(); break;
     case 'users': loadUsers(); break;
-    case 'reports': loadNewsDates(); break;
+    case 'reports': loadReportDates(); break;
     case 'paper': loadPaperTasks(); break;
   }
 }
@@ -114,6 +124,7 @@ async function loadDashboard() {
     if (adminBox && (role === 'admin' || role === 'super_admin')) {
       adminBox.style.display = 'block';
       loadTaskRuns();
+      loadSourceCollectionStats();
     }
   } catch (e) {
     showToast('加载统计失败: ' + e.message, 'error');
@@ -140,9 +151,40 @@ async function loadTaskRuns() {
           ${r.error_msg ? `<span class="time" style="color:#f87171">${escapeHtml(r.error_msg.slice(0, 40))}</span>` : ''}
         </div>`).join('')}
     `;
+    return items;
   } catch (e) {
     box.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`;
+    return [];
   }
+}
+
+function stopDashboardAutoRefresh() {
+  if (dashboardRefreshTimer) clearInterval(dashboardRefreshTimer);
+  dashboardRefreshTimer = null;
+  dashboardRefreshBusy = false;
+}
+
+function startDashboardAutoRefresh() {
+  stopDashboardAutoRefresh();
+  const startedAt = Date.now();
+  const refresh = async () => {
+    if (dashboardRefreshBusy) return;
+    dashboardRefreshBusy = true;
+    try {
+      const items = await loadTaskRuns();
+      await loadSourceCollectionStats();
+      const elapsed = Date.now() - startedAt;
+      const recentItems = (items || []).filter(item => {
+        const time = new Date(item.started_at).getTime();
+        return Number.isFinite(time) && time >= startedAt - 5000;
+      });
+      if ((elapsed > 10000 && recentItems.length && !recentItems.some(item => item.status === 'running')) || elapsed > 300000) {
+        stopDashboardAutoRefresh();
+      }
+    } finally { dashboardRefreshBusy = false; }
+  };
+  refresh();
+  dashboardRefreshTimer = setInterval(refresh, 2500);
 }
 
 // ====== 管理员手动触发 ======
@@ -156,39 +198,80 @@ function _setTriggerStatus(text, isError) {
 async function triggerDailyNews() {
   const btn = document.getElementById('btn-trigger-daily');
   if (!confirm('确认立即触发一次早报推送？\n\n会执行：采集→去重→筛选→翻译→审核→生成 Word→推送企业微信')) return;
+  const originalContent = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = '⏳ 推送中…';
+  btn.querySelector('.action-copy strong').textContent = '正在提交早报任务…';
+  btn.querySelector('.action-copy small').textContent = '任务将在后台继续执行';
   _setTriggerStatus('已加入后台队列，请稍后到「历史早报」查看结果（约 1-3 分钟）', false);
   try {
     const r = await api('/admin/trigger/daily-news', { method: 'POST' });
     showToast(r.message || '已触发', 'success');
+    startDashboardAutoRefresh();
   } catch (e) {
     _setTriggerStatus('触发失败: ' + e.message, true);
     showToast(e.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = '🚀 立即推送今日早报';
+    btn.innerHTML = originalContent;
   }
+}
+
+async function loadSourceCollectionStats() {
+  const box = document.getElementById('source-collection-stats');
+  if (!box) return;
+  try {
+    const data = await api('/dashboard/source-collections?limit=200');
+    const items = data.items || [];
+    box.innerHTML = items.length ? items.map(s => `
+      <div class="review-header" style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06)">
+        <strong style="min-width:150px">${escapeHtml(s.source_name)}</strong>
+        <span class="source-tag">本次 ${Number(s.item_count || 0)} 条</span>
+        <span class="time">窗口累计 ${Number(s.total_count || 0)} 条 / ${Number(s.run_count || 0)} 次</span>
+        <span class="time" style="color:${s.status === 'success' ? '#4ade80' : '#f87171'}">${s.status === 'success' ? '成功' : '失败'}</span>
+        ${s.failure_reason ? `<span class="time" style="color:#f87171">${escapeHtml(s.failure_reason)}</span>` : ''}
+        <span class="time">${formatDate(s.started_at)}</span>
+      </div>`).join('') : '<div class="empty-state"><p>尚无来源采集记录，执行一次采集后显示</p></div>';
+  } catch (e) { box.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`; }
 }
 
 async function triggerIncrementalCollect() {
   const btn = document.getElementById('btn-trigger-incremental');
+  const originalContent = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = '⏳ 采集中…';
+  btn.querySelector('.action-copy strong').textContent = '正在提交采集任务…';
+  btn.querySelector('.action-copy small').textContent = '完成后会自动更新执行记录';
   _setTriggerStatus('已加入后台队列，增量采集完成后会自动推送到审核群', false);
   try {
     const r = await api('/admin/trigger/incremental-collect', { method: 'POST' });
     showToast(r.message || '已触发', 'success');
+    startDashboardAutoRefresh();
   } catch (e) {
     _setTriggerStatus('触发失败: ' + e.message, true);
     showToast(e.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔄 立即增量采集';
+    btn.innerHTML = originalContent;
   }
 }
 
 // ====== 审核 ======
+function auditEvidenceHtml(item) {
+  const level = item.audit_level || '存疑';
+  const levelColor = level === '有害' ? '#f87171' : '#fbbf24';
+  const words = Array.isArray(item.matched_words) ? item.matched_words : [];
+  const matches = Array.isArray(item.matches) ? item.matches : [];
+  const positions = matches.map(m =>
+    `${escapeHtml(m.word || '')}[${Number(m.start)}:${Number(m.end)}] · ${escapeHtml(m.category || 'general')}`
+  ).join('；');
+  return `
+    <div style="margin:10px 0;padding:10px 12px;border-left:3px solid ${levelColor};background:rgba(248,113,113,.08)">
+      <strong style="color:${levelColor}">${escapeHtml(level)}</strong>
+      ${item.audit_reason ? `<div style="margin-top:5px">${escapeHtml(item.audit_reason)}</div>` : ''}
+      ${words.length ? `<div style="margin-top:5px">命中词：${words.map(escapeHtml).join('、')}</div>` : ''}
+      ${positions ? `<div style="margin-top:5px;font-size:12px;color:var(--text-muted)">位置：${positions}</div>` : ''}
+    </div>`;
+}
+
 async function loadReviews() {
   const container = document.getElementById('review-list');
   container.innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
@@ -207,6 +290,7 @@ async function loadReviews() {
         </div>
         <h4>${escapeHtml(item.translated_title || item.title)}</h4>
         ${item.summary ? `<p class="summary">${escapeHtml(item.summary)}</p>` : ''}
+        ${auditEvidenceHtml(item)}
         <div class="review-actions">
           <button class="btn-approve" onclick="handleReview(${item.id}, 'approve')">✅ 通过</button>
           <button class="btn-reject" onclick="handleReview(${item.id}, 'reject')">❌ 拒绝</button>
@@ -232,8 +316,11 @@ async function handleReview(id, action) {
   try {
     await api(`/reviews/${id}/action`, { method: 'POST', body: { action, comment } });
     showToast(action === 'approve' ? '已通过' : '已拒绝', 'success');
-    loadReviews();
-    loadDashboard();
+    const refreshes = [loadReviews(), loadReviewHistory()];
+    if (currentUser && ['admin', 'super_admin'].includes(currentUser.role)) {
+      refreshes.push(loadDashboard());
+    }
+    await Promise.all(refreshes);
   } catch (e) {
     showToast('操作失败: ' + e.message, 'error');
   }
@@ -264,6 +351,7 @@ async function loadReviewHistory() {
           <span class="time">审核人: ${escapeHtml(item.reviewer || '-')} · ${formatDate(item.reviewed_at)}</span>
         </div>
         <h4>${escapeHtml(item.title)}</h4>
+        ${auditEvidenceHtml(item)}
         ${item.review_comment ? `<p class="summary">备注: ${escapeHtml(item.review_comment)}</p>` : ''}
         <a href="${escapeHtml(item.url)}" target="_blank" class="btn-view">查看原文</a>
       </div>
@@ -347,26 +435,36 @@ async function deleteWord(id) {
 }
 
 // ====== 资讯源 ======
+let newsSourcesCache = [];
+
 async function loadNewsSources() {
   const container = document.getElementById('sources-list');
   container.innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
   try {
     const data = await api('/news-sources');
+    loadContentTags();
+    loadReportSchedule();
+    loadCollectionSchedule();
     const items = data.items || [];
+    newsSourcesCache = items;
     if (items.length === 0) {
       container.innerHTML = '<div class="empty-state"><p>暂无资讯源</p></div>';
       return;
     }
-    container.innerHTML = items.map(s => `
-      <div class="source-item">
+    container.innerHTML = items.map((s, index) => `
+      <div class="source-item" data-source-id="${s.id}">
         <div>
-          <strong>${escapeHtml(s.name)}</strong>
+          <strong>${index + 1}. ${escapeHtml(s.name)}</strong>
           <span class="source-type">${escapeHtml(s.source_type)}</span>
           <div class="source-url">${escapeHtml(s.url)}</div>
+          <div class="source-url">上次成功采集：${s.last_fetched ? formatDate(s.last_fetched) : '尚未成功采集'}</div>
+          <div class="source-test-result" id="source-test-result-${s.id}"></div>
         </div>
         <div class="source-actions">
-          <button class="btn-view" onclick="testSourceById('${escapeHtml(s.url)}', '${escapeHtml(s.source_type)}', this)">测试</button>
-          <button class="btn-view" onclick="editSource(${s.id}, this)" data-name="${escapeHtml(s.name)}" data-url="${escapeHtml(s.url)}" data-type="${escapeHtml(s.source_type)}">编辑</button>
+          <button class="btn-view" onclick="moveSource(${s.id}, -1)" ${index === 0 ? 'disabled' : ''} title="提高优先级">↑</button>
+          <button class="btn-view" onclick="moveSource(${s.id}, 1)" ${index === items.length - 1 ? 'disabled' : ''} title="降低优先级">↓</button>
+          <button class="btn-view" onclick="testSourceById(${s.id}, this)">测试</button>
+          <button class="btn-view" onclick="openSourceEditor(${s.id})">编辑</button>
           <button class="${s.is_active ? 'btn-reject' : 'btn-approve'}" onclick="toggleSource(${s.id})">${s.is_active ? '禁用' : '启用'}</button>
           <button class="btn-del" onclick="deleteSource(${s.id})">删除</button>
         </div>
@@ -379,43 +477,280 @@ async function testSource(url, sourceType) {
   return api('/news-sources/test', { method: 'POST', body: { name: 'test', url, source_type: sourceType || 'rss' } });
 }
 
-async function testSourceById(url, sourceType, btn) {
+function setSourceTestResult(element, result, isSuccess) {
+  if (!element) return;
+  element.textContent = result;
+  element.className = 'source-test-result ' + (isSuccess ? 'success' : 'error');
+}
+
+async function moveSource(sourceId, direction) {
+  const index = newsSourcesCache.findIndex(item => Number(item.id) === Number(sourceId));
+  const target = index + Number(direction);
+  if (index < 0 || target < 0 || target >= newsSourcesCache.length) return;
+  const reordered = newsSourcesCache.slice();
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  try {
+    await api('/news-sources/reorder', {
+      method: 'POST', body: { source_ids: reordered.map(item => Number(item.id)) }
+    });
+    newsSourcesCache = reordered;
+    loadNewsSources();
+    showToast('采集优先级已更新', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+function updateCollectionScheduleFields() {
+  const mode = document.getElementById('collect-schedule-mode').value;
+  document.getElementById('schedule-field-interval').style.display = mode === 'interval' ? '' : 'none';
+  document.getElementById('schedule-field-time').style.display = ['daily', 'weekly'].includes(mode) ? '' : 'none';
+  document.getElementById('schedule-field-weekday').style.display = mode === 'weekly' ? '' : 'none';
+  document.getElementById('schedule-field-once').style.display = mode === 'once' ? '' : 'none';
+}
+
+function updateReportScheduleFields() {
+  const mode = document.getElementById('report-schedule-mode').value;
+  document.getElementById('report-schedule-field-time').style.display = ['daily', 'weekdays', 'weekly'].includes(mode) ? '' : 'none';
+  document.getElementById('report-schedule-field-weekday').style.display = mode === 'weekly' ? '' : 'none';
+  document.getElementById('report-schedule-field-once').style.display = mode === 'once' ? '' : 'none';
+}
+
+function reportScheduleDescription(schedule) {
+  if (!schedule.enabled) return '自动早报已停用';
+  const weekdayNames = ['星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
+  const modeText = schedule.mode === 'daily' ? `每日 ${schedule.time}` :
+    schedule.mode === 'weekdays' ? `工作日 ${schedule.time}` :
+    schedule.mode === 'weekly' ? `每周${weekdayNames[Number(schedule.weekday)]} ${schedule.time}` :
+    `指定时间 ${formatDate(schedule.run_at)}`;
+  return `${modeText}自动生成并推送；下次运行：${schedule.next_run_time ? formatDate(schedule.next_run_time) : '暂无'}`;
+}
+
+async function loadReportSchedule() {
+  const status = document.getElementById('report-schedule-status');
+  if (!status) return;
+  try {
+    const data = await api('/admin/report-schedule');
+    const schedule = data.schedule || {};
+    document.getElementById('report-schedule-enabled').checked = Boolean(schedule.enabled);
+    document.getElementById('report-schedule-mode').value = schedule.mode || 'weekdays';
+    document.getElementById('report-time').value = schedule.time || '09:00';
+    document.getElementById('report-weekday').value = Number(schedule.weekday || 0);
+    document.getElementById('report-run-at').value = (schedule.run_at || '').slice(0, 16);
+    updateReportScheduleFields();
+    status.textContent = reportScheduleDescription(schedule);
+  } catch (e) { status.textContent = '早报计划加载失败：' + e.message; }
+}
+
+async function saveReportSchedule() {
+  const payload = {
+    enabled: document.getElementById('report-schedule-enabled').checked,
+    mode: document.getElementById('report-schedule-mode').value,
+    time: document.getElementById('report-time').value || '09:00',
+    weekday: Number(document.getElementById('report-weekday').value || 0),
+    run_at: document.getElementById('report-run-at').value || ''
+  };
+  try {
+    const data = await api('/admin/report-schedule', {method:'PUT', body:payload});
+    document.getElementById('report-schedule-status').textContent = reportScheduleDescription(data.schedule || payload);
+    showToast('自动早报计划已立即生效', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+function collectionScheduleDescription(schedule) {
+  if (!schedule.enabled) return '自动采集已停用';
+  const weekdayNames = ['星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
+  const modeText = schedule.mode === 'interval' ? `每 ${schedule.interval_minutes} 分钟` :
+    schedule.mode === 'daily' ? `每日 ${schedule.time}` :
+    schedule.mode === 'weekly' ? `每周${weekdayNames[Number(schedule.weekday)]} ${schedule.time}` :
+    `指定时间 ${formatDate(schedule.run_at)}`;
+  return `${modeText}执行；下次运行：${schedule.next_run_time ? formatDate(schedule.next_run_time) : '暂无'}`;
+}
+
+async function loadCollectionSchedule() {
+  const status = document.getElementById('collection-schedule-status');
+  if (!status) return;
+  try {
+    const data = await api('/admin/collection-schedule');
+    const schedule = data.schedule || {};
+    document.getElementById('collect-schedule-enabled').checked = Boolean(schedule.enabled);
+    document.getElementById('collect-schedule-mode').value = schedule.mode || 'interval';
+    document.getElementById('collect-interval').value = schedule.interval_minutes || 60;
+    document.getElementById('collect-time').value = schedule.time || '09:00';
+    document.getElementById('collect-weekday').value = Number(schedule.weekday || 0);
+    document.getElementById('collect-run-at').value = (schedule.run_at || '').slice(0, 16);
+    updateCollectionScheduleFields();
+    status.textContent = collectionScheduleDescription(schedule);
+  } catch (e) { status.textContent = '采集计划加载失败：' + e.message; }
+}
+
+async function saveCollectionSchedule() {
+  const payload = {
+    enabled: document.getElementById('collect-schedule-enabled').checked,
+    mode: document.getElementById('collect-schedule-mode').value,
+    interval_minutes: Number(document.getElementById('collect-interval').value || 60),
+    time: document.getElementById('collect-time').value || '09:00',
+    weekday: Number(document.getElementById('collect-weekday').value || 0),
+    run_at: document.getElementById('collect-run-at').value || ''
+  };
+  try {
+    const data = await api('/admin/collection-schedule', {method:'PUT', body:payload});
+    document.getElementById('collection-schedule-status').textContent = collectionScheduleDescription(data.schedule || payload);
+    showToast('自动采集计划已立即生效', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+async function testSourceById(sourceId, btn) {
+  const source = newsSourcesCache.find(item => Number(item.id) === Number(sourceId));
+  if (!source) return showToast('资讯源数据已刷新，请重试', 'error');
+  const resultBox = document.getElementById(`source-test-result-${sourceId}`);
   const orig = btn.textContent;
   btn.disabled = true; btn.textContent = '测试中...';
+  setSourceTestResult(resultBox, '正在连接并校验返回格式…', true);
   try {
-    const r = await testSource(url, sourceType);
+    const r = await testSource(source.url, source.source_type);
+    setSourceTestResult(resultBox, r.message, r.success);
     showToast(r.message, r.success ? 'success' : 'error');
-  } catch (e) { showToast('测试失败: ' + e.message, 'error'); }
+  } catch (e) {
+    setSourceTestResult(resultBox, '测试失败：' + e.message, false);
+    showToast('测试失败: ' + e.message, 'error');
+  }
   finally { btn.disabled = false; btn.textContent = orig; }
 }
 
-async function editSource(id, btn) {
-  const name = prompt('修改名称：', btn.dataset.name);
-  if (name === null) return;
-  const url = prompt('修改URL：', btn.dataset.url);
-  if (url === null) return;
-  const type = prompt('类型（rss/api）：', btn.dataset.type) || btn.dataset.type;
-  if (!name.trim() || !url.trim()) return showToast('名称和URL不能为空', 'error');
+function openSourceEditor(id) {
+  const source = newsSourcesCache.find(item => Number(item.id) === Number(id));
+  if (!source) return showToast('资讯源数据已刷新，请重试', 'error');
+  document.getElementById('edit-source-id').value = source.id;
+  document.getElementById('edit-source-name').value = source.name || '';
+  document.getElementById('edit-source-url').value = source.url || '';
+  document.getElementById('edit-source-type').value = source.source_type || 'rss';
+  const resultBox = document.getElementById('edit-source-test-result');
+  resultBox.textContent = '修改后可先测试连通性，再保存。';
+  resultBox.className = 'source-test-result';
+  const editor = document.getElementById('source-editor');
+  editor.classList.remove('hidden');
+  editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function cancelSourceEdit() {
+  document.getElementById('source-editor').classList.add('hidden');
+}
+
+function getSourceEditorValue() {
+  return {
+    id: Number(document.getElementById('edit-source-id').value),
+    name: document.getElementById('edit-source-name').value.trim(),
+    url: document.getElementById('edit-source-url').value.trim(),
+    source_type: document.getElementById('edit-source-type').value,
+    category: 'general'
+  };
+}
+
+function splitTagKeywords(value) {
+  return value.split(/[,，]/).map(v => v.trim()).filter(Boolean);
+}
+
+let contentTagsCache = [];
+
+async function loadContentTags() {
+  const box = document.getElementById('content-tags-list');
+  if (!box) return;
   try {
-    await api(`/news-sources/${id}`, { method: 'PUT', body: { name: name.trim(), url: url.trim(), source_type: type } });
-    showToast('修改成功', 'success');
-    loadNewsSources();
+    const data = await api('/content-tags');
+    const items = data.items || [];
+    contentTagsCache = items;
+    box.innerHTML = items.map(t => `
+      <div class="source-item">
+        <div><strong>${escapeHtml(t.name)}</strong><span class="source-type">${escapeHtml(t.dimension)}</span>
+          <div class="source-url">匹配词：${escapeHtml((t.keywords || []).join('、') || '未配置')}</div></div>
+        <div class="source-actions">
+          <button class="btn-view" onclick="editContentTag(${Number(t.id)})">编辑</button>
+          <button class="${t.is_active ? 'btn-reject' : 'btn-approve'}" onclick="toggleContentTag(${t.id})">${t.is_active ? '禁用' : '启用'}</button>
+          <button class="btn-del" onclick="deleteContentTag(${t.id})">删除</button>
+        </div>
+      </div>`).join('');
+  } catch (e) { box.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`; }
+}
+
+async function addContentTag() {
+  const name = document.getElementById('new-tag-name').value.trim();
+  const dimension = document.getElementById('new-tag-dimension').value.trim();
+  const keywords = splitTagKeywords(document.getElementById('new-tag-keywords').value);
+  if (!name || !dimension) return showToast('标签名称和维度不能为空', 'error');
+  try {
+    await api('/content-tags', { method:'POST', body:{ name, dimension, keywords } });
+    ['new-tag-name','new-tag-dimension','new-tag-keywords'].forEach(id => document.getElementById(id).value = '');
+    loadContentTags(); showToast('标签已添加', 'success');
   } catch (e) { showToast(e.message, 'error'); }
+}
+
+async function editContentTag(id) {
+  const tag = contentTagsCache.find(item => Number(item.id) === Number(id));
+  if (!tag) return showToast('标签数据已刷新，请重试', 'error');
+  const name = prompt('标签名称', tag.name); if (name === null) return;
+  const dimension = prompt('标签维度', tag.dimension); if (dimension === null) return;
+  const keywordText = prompt('匹配关键词（逗号分隔）', (tag.keywords || []).join(',')); if (keywordText === null) return;
+  try {
+    await api(`/content-tags/${tag.id}`, { method:'PUT', body:{ name:name.trim(), dimension:dimension.trim(), keywords:splitTagKeywords(keywordText) } });
+    loadContentTags(); showToast('标签已更新', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+async function toggleContentTag(id) {
+  try { await api(`/content-tags/${id}/toggle`, {method:'POST'}); loadContentTags(); }
+  catch (e) { showToast(e.message, 'error'); }
+}
+
+async function deleteContentTag(id) {
+  if (!confirm('确定删除这个标签？已入库资讯中的历史标签会保留。')) return;
+  try { await api(`/content-tags/${id}`, {method:'DELETE'}); loadContentTags(); }
+  catch (e) { showToast(e.message, 'error'); }
+}
+
+async function testEditingSource(btn) {
+  const source = getSourceEditorValue();
+  if (!source.url) return showToast('请填写URL', 'error');
+  const resultBox = document.getElementById('edit-source-test-result');
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '测试中...';
+  setSourceTestResult(resultBox, '正在连接并校验返回格式…', true);
+  try {
+    const result = await testSource(source.url, source.source_type);
+    setSourceTestResult(resultBox, result.message, result.success);
+  } catch (e) {
+    setSourceTestResult(resultBox, '测试失败：' + e.message, false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
+async function saveSourceEdit() {
+  const source = getSourceEditorValue();
+  const { id, name, url, source_type, category } = source;
+  if (!name.trim() || !url.trim()) return showToast('名称和URL不能为空', 'error');
+  const resultBox = document.getElementById('edit-source-test-result');
+  setSourceTestResult(resultBox, '保存前正在自动测试连通性…', true);
+  try {
+    await api(`/news-sources/${id}`, { method: 'PUT', body: { name, url, source_type, category } });
+    setSourceTestResult(resultBox, '连通性测试通过，修改已保存', true);
+    showToast('修改成功', 'success');
+    cancelSourceEdit();
+    loadNewsSources();
+  } catch (e) {
+    setSourceTestResult(resultBox, e.message, false);
+    showToast(e.message, 'error');
+  }
 }
 
 async function addSource() {
   const name = document.getElementById('new-source-name').value.trim();
   const url = document.getElementById('new-source-url').value.trim();
+  const sourceType = document.getElementById('new-source-type').value;
   if (!name || !url) return showToast('请填写名称和URL', 'error');
-  // 保存前连通性测试：无效源不入库（需求1000094）
   try {
-    const t = await testSource(url, 'rss');
-    if (!t.success) {
-      if (!confirm(`连通性测试未通过：${t.message}\n仍要保存吗？`)) return;
-    }
-  } catch (e) { /* 测试接口异常不阻塞保存 */ }
-  try {
-    await api('/news-sources', { method: 'POST', body: { name, url } });
+    showToast('正在测试连通性，通过后自动保存…', 'success');
+    await api('/news-sources', { method: 'POST', body: { name, url, source_type: sourceType } });
     document.getElementById('new-source-name').value = '';
     document.getElementById('new-source-url').value = '';
     showToast('添加成功', 'success');
@@ -465,35 +800,69 @@ async function changeUserRole(userId, newRole) {
   catch (e) { showToast(e.message, 'error'); loadUsers(); }
 }
 
-// ====== 早报查询 ======
-async function loadNewsDates() {
-  const select = document.getElementById('report-date');
-  select.innerHTML = '<option value="">加载中...</option>';
+// ====== 个人安全设置 ======
+async function changePassword() {
+  const currentPassword = document.getElementById('current-password').value;
+  const newPassword = document.getElementById('new-password').value;
+  const confirmPassword = document.getElementById('confirm-password').value;
+  if (!currentPassword) return showToast('请输入当前密码', 'error');
+  if (newPassword.length < 8) return showToast('新密码至少8位', 'error');
+  if (newPassword !== confirmPassword) return showToast('两次输入的新密码不一致', 'error');
   try {
-    const data = await api('/news/dates');
-    const dates = data.dates || [];
-    if (dates.length === 0) { select.innerHTML = '<option value="">暂无数据</option>'; return; }
-    select.innerHTML = dates.map(d => `<option value="${d}">${d}</option>`).join('');
-    if (dates.length > 0) loadNewsByDate(dates[0]);
-  } catch (e) { showToast(e.message, 'error'); }
+    await api('/auth/change-password', {
+      method: 'POST',
+      body: { current_password: currentPassword, new_password: newPassword }
+    });
+    showToast('密码已修改，请重新登录', 'success');
+    setTimeout(() => { window.location.href = '/login.html'; }, 800);
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
 }
 
-async function loadNewsByDate(date) {
-  if (!date) return;
-  const container = document.getElementById('news-list');
+// ====== 历史早报 ======
+async function loadReportDates() {
+  const select = document.getElementById('report-date');
+  const container = document.getElementById('report-list');
+  select.innerHTML = '<option value="">加载中...</option>';
   container.innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
   try {
-    const data = await api('/news?date=' + date);
+    const data = await api('/reports/dates');
+    const dates = data.dates || [];
+    if (dates.length === 0) {
+      select.innerHTML = '<option value="">暂无历史早报</option>';
+      select.disabled = true;
+      container.innerHTML = '<div class="empty-state"><div class="icon">📰</div><p>暂无历史早报</p><small>第一份早报成功推送到企业微信后，可在这里下载副本。</small></div>';
+      return;
+    }
+    select.disabled = false;
+    select.innerHTML = dates.map(d => `<option value="${d}">${d}</option>`).join('');
+    if (dates.length > 0) loadReportsByDate(dates[0]);
+  } catch (e) {
+    select.innerHTML = '<option value="">加载失败</option>';
+    select.disabled = true;
+    container.innerHTML = `<div class="empty-state"><p style="color:#f87171">历史早报加载失败：${escapeHtml(e.message)}</p></div>`;
+    showToast(e.message, 'error');
+  }
+}
+
+async function loadReportsByDate(date) {
+  if (!date) return;
+  const container = document.getElementById('report-list');
+  container.innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
+  try {
+    const data = await api('/reports?date=' + encodeURIComponent(date));
     const items = data.items || [];
-    if (items.length === 0) { container.innerHTML = '<div class="empty-state"><p>该日期无内容</p></div>'; return; }
-    container.innerHTML = items.map(n => `
+    if (items.length === 0) { container.innerHTML = '<div class="empty-state"><p>该日期没有已推送早报</p></div>'; return; }
+    container.innerHTML = items.map(report => `
       <div class="news-item">
         <div class="news-header">
-          <span class="source-tag">${escapeHtml(n.source || '未知')}</span>
-          <span class="score">相关度: ${(n.relevance_score * 100).toFixed(0)}%</span>
+          <span class="source-tag">Word 早报</span>
+          <span class="time">推送时间：${formatDate(report.pushed_at)}</span>
         </div>
-        <h4><a href="${escapeHtml(n.url)}" target="_blank">${escapeHtml(n.translated_title || n.title)}</a></h4>
-        ${n.summary ? `<p class="news-summary">${escapeHtml(n.summary)}</p>` : ''}
+        <h4>${escapeHtml(report.title || report.filename)}</h4>
+        <p class="news-summary">本期资讯 ${Number(report.news_count || 0)} 条 · 文件大小 ${(Number(report.file_size || 0) / 1024).toFixed(1)} KB</p>
+        <a href="${escapeHtml(report.report_path)}" class="btn-download" download="${escapeHtml(report.filename)}">下载 Word 副本</a>
       </div>
     `).join('');
   } catch (e) { container.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`; }
@@ -521,7 +890,10 @@ async function submitPaper() {
 
   try {
     const result = await api('/papers/upload', { method: 'POST', body: formData });
-    showToast('论文已提交，开始分析！', 'success');
+    showToast(
+      result.review_required ? result.message : '论文已提交，开始分析！',
+      result.review_required ? 'warning' : 'success'
+    );
     fileInput.value = '';
     titleInput.value = '';
     const hint = document.getElementById('file-hint');
@@ -588,7 +960,7 @@ async function loadPaperTasks() {
 }
 
 function getStatusText(status) {
-  const map = { pending: '等待中', parsing: '解析中', analyzing: 'AI分析中', generating: '生成报告中', completed: '已完成', failed: '失败' };
+  const map = { pending_review: '待人工审核', pending: '等待中', parsing: '解析中', analyzing: 'AI分析中', generating: '生成报告中', completed: '已完成', failed: '失败' };
   return map[status] || status;
 }
 

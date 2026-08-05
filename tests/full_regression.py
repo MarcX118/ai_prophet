@@ -12,6 +12,7 @@ import io
 import sys
 import json
 import time
+import uuid
 import urllib.request
 import urllib.error
 import http.cookiejar
@@ -84,7 +85,10 @@ def main():
     # ========== 基础/健康 ==========
     print("== 部署与健康 ==")
     code, d = admin.req("GET", "/api/health")
-    record("部署", "健康检查 /api/health", code == 200 and d.get("status") == "ok")
+    record("部署", "健康检查 /api/health",
+           code == 200 and d.get("status") == "ok"
+           and d.get("checks", {}).get("database")
+           and d.get("checks", {}).get("storage"))
 
     # ========== 认证与权限（合规基线一部分） ==========
     print("== 认证与权限 ==")
@@ -106,6 +110,16 @@ def main():
     record("权限", "个人用户访问用户管理被拒(403)", code == 403)
     code, d = normal.req("GET", "/api/sensitive-words")
     record("权限", "个人用户访问敏感词被拒(403)", code == 403)
+    code, d = normal.req("POST", "/api/auth/change-password",
+                         {"current_password": "错误密码xx", "new_password": "newpass123456"})
+    record("认证", "修改密码校验当前密码", code == 400)
+    code, d = normal.req("POST", "/api/auth/change-password",
+                         {"current_password": "test123456", "new_password": "newpass123456"})
+    record("认证", "用户修改密码并注销既有会话", code == 200)
+    code, d = normal.req("POST", "/api/auth/login", {"username": test_user, "password": "test123456"})
+    record("认证", "旧密码修改后失效", code == 401)
+    code, d = normal.req("POST", "/api/auth/login", {"username": test_user, "password": "newpass123456"})
+    record("认证", "新密码可登录", code == 200)
     anon = Client()
     code, d = anon.req("GET", "/api/reviews")
     record("权限", "未登录访问被拒(401)", code == 401)
@@ -145,16 +159,33 @@ def main():
                         {"name": "t", "url": "ftp://bad", "source_type": "rss"})
     record("1000094", "连通性测试-无效地址识别", code == 200 and d.get("result") == "invalid_url")
     code, d = admin.req("POST", "/api/news-sources/test",
-                        {"name": "t", "url": "https://www.qbitai.com/feed", "source_type": "rss"})
-    record("1000094", "连通性测试-有效RSS识别", code == 200 and d.get("result") in ("ok", "timeout"),
+                        {"name": "t", "url": "http://export.arxiv.org/rss/cs.AI", "source_type": "rss"})
+    arxiv_fallback_ok = d.get("result") == "ok" or (
+        d.get("result") == "upstream_error"
+        and any("https://rss.arxiv.org/rss/cs.AI" == u for u in d.get("attempted_urls", []))
+    )
+    record("1000094", "arXiv旧地址自动切换HTTPS备用源", code == 200 and arxiv_fallback_ok,
            d.get("message", ""))
     code, d = admin.req("POST", "/api/news-sources",
-                        {"name": "回归测试源", "url": "https://example.com/feed", "source_type": "rss"})
+                        {"name": "回归测试源", "url": f"{BASE}/api/health?source=regression", "source_type": "api"})
     record("1000095", "新增资讯源", code == 200)
     code, d = admin.req("GET", "/api/news-sources")
+    configured_urls = {item.get("url") for item in d.get("items", [])}
+    retired_urls = {
+        "https://www.qbitai.com/feed",
+        "https://www.reddit.com/r/MachineLearning/top.rss?t=day",
+        "https://www.reddit.com/r/LocalLLaMA/top.rss?t=day",
+    }
+    replacement_urls = {
+        "https://openai.com/news/rss.xml",
+        "https://deepmind.google/blog/rss.xml",
+        "https://github.blog/ai-and-ml/feed/",
+    }
+    record("1000094", "失效内置源已自动迁移",
+           not (configured_urls & retired_urls) and replacement_urls <= configured_urls)
     sid = next((i["id"] for i in d.get("items", []) if i["name"] == "回归测试源"), None)
     code, d = admin.req("PUT", f"/api/news-sources/{sid}",
-                        {"name": "回归测试源改", "url": "https://example.com/feed2", "source_type": "rss"})
+                        {"name": "回归测试源改", "url": f"{BASE}/api/health?source=regression2", "source_type": "api"})
     record("1000095", "编辑资讯源", code == 200)
     code, d = admin.req("POST", f"/api/news-sources/{sid}/toggle")
     record("1000095", "启停资讯源", code == 200)
@@ -189,7 +220,12 @@ def main():
     # ========== 1000101/1000102/1000103 审核 ==========
     print("== 1000101/1000102/1000103 内容审核 ==")
     code, d = admin.req("GET", "/api/reviews/stats")
-    record("1000103", "三级分类统计接口", code == 200)
+    levels = d.get("content_classification", {})
+    record(
+        "1000101", "内容安全三级分类统计接口",
+        code == 200 and all(k in levels for k in ("passed", "suspicious", "harmful")),
+    )
+    record("1000103", "三级分类统计接口", code == 200 and bool(levels))
     code, d = admin.req("POST", "/api/reviews/999999/action", {"action": "reject", "comment": "短"})
     record("1000102", "驳回不足10字被拒(400)", code == 400 and "10个字" in str(d.get("detail", "")))
     code, d = admin.req("GET", "/api/reviews")
@@ -202,8 +238,14 @@ def main():
         ok = any(i["id"] == rid for i in d.get("items", []))
         record("1000102", "审核历史可查询", ok)
         code, d = admin.req("GET", "/api/news")
-        approved_in_pool = any(n["url"] == pending[0]["url"] for n in d.get("items", []))
+        approved_item = next((n for n in d.get("items", []) if n["url"] == pending[0]["url"]), None)
+        approved_in_pool = approved_item is not None
         record("1000102", "人工通过写入待发池(闭环)", approved_in_pool)
+        record(
+            "1000102", "人工通过内容字段完整",
+            bool(approved_item and approved_item.get("title") and approved_item.get("summary"))
+            and approved_item.get("summary") != pending[0].get("audit_reason"),
+        )
     else:
         code, d = admin.req("GET", "/api/reviews/history?limit=5")
         record("1000102", "审核历史可查询", code == 200, "本轮无待审条目，仅验证接口")
@@ -217,6 +259,52 @@ def main():
     pdf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample.pdf")
     if ensure_sample_pdf(pdf_path):
         content = open(pdf_path, "rb").read()
+
+        harmful_word = f"验收有害词{uuid.uuid4().hex[:8]}"
+        code, _ = admin.req("POST", "/api/sensitive-words", {
+            "word": harmful_word, "category": "violence",
+        })
+        code, words_data = admin.req("GET", "/api/sensitive-words")
+        harmful_id = next((
+            item["id"] for item in words_data.get("items", [])
+            if item.get("word") == harmful_word
+        ), None)
+        code, blocked = admin.req(
+            "POST", "/api/papers/upload", body={"title": harmful_word},
+            files={"file": ("sample.pdf", content, "application/pdf")},
+        )
+        record(
+            "1000103", "有害上传内容被阻止并提示",
+            code == 400 and "已阻止上传" in str(blocked.get("detail", "")),
+        )
+        if harmful_id:
+            admin.req("DELETE", f"/api/sensitive-words/{harmful_id}")
+
+        suspicious_word = f"验收存疑词{uuid.uuid4().hex[:8]}"
+        admin.req("POST", "/api/sensitive-words", {
+            "word": suspicious_word, "category": "other",
+        })
+        code, words_data = admin.req("GET", "/api/sensitive-words")
+        suspicious_id = next((
+            item["id"] for item in words_data.get("items", [])
+            if item.get("word") == suspicious_word
+        ), None)
+        code, pending_review = admin.req(
+            "POST", "/api/papers/upload", body={"title": suspicious_word},
+            files={"file": ("sample.pdf", content, "application/pdf")},
+        )
+        review_id = pending_review.get("review_id")
+        record(
+            "1000103", "存疑上传内容转人工复核",
+            code == 202 and pending_review.get("review_required") is True and bool(review_id),
+        )
+        if review_id:
+            admin.req("POST", f"/api/reviews/{review_id}/action", {
+                "action": "reject", "comment": "回归验收结束清理待审核论文任务",
+            })
+        if suspicious_id:
+            admin.req("DELETE", f"/api/sensitive-words/{suspicious_id}")
+
         code, d = admin.req("POST", "/api/papers/upload", body={"title": "回归测试论文"},
                             files={"file": ("sample.pdf", content, "application/pdf")})
         record("1000097", "PDF上传创建任务", code == 200)
@@ -238,6 +326,7 @@ def main():
         else:
             record("1000097", "论文分析完成", True, "快速模式跳过等待（--full 完整验证）")
     else:
+        record("1000103", "上传内容预检", False, "缺少 tests/sample.pdf 测试件")
         record("1000097", "PDF上传创建任务", False, "缺少 tests/sample.pdf 测试件")
 
     # ========== 1000089/1000091 执行日志与调度 ==========
