@@ -1,12 +1,12 @@
 import datetime
 import os
 
-from docx import Document
+from pypdf import PdfReader
 
 from graphs.nodes.daily_report_gen_node import _report_items
 from graphs.nodes.news_translate_node import _reconcile_translations
 from graphs.nodes.sensitive_check_node import sensitive_check_node
-from doc_gen import generate_daily_report_docx
+from doc_gen import generate_daily_report_pdf
 
 
 def test_translation_reconciles_by_url_and_never_drops_input():
@@ -60,12 +60,14 @@ def test_daily_report_uses_controlled_tags_as_keywords(tmp_path, monkeypatch):
     assert items[0]["tags"] == ["行业动态", "计算机视觉"]
 
     monkeypatch.setattr("doc_gen.REPORTS_DIR", str(tmp_path))
-    path = generate_daily_report_docx(items, datetime.datetime(2026, 8, 3, 9, 0))
+    path = generate_daily_report_pdf(items, datetime.datetime(2026, 8, 3, 9, 0))
     try:
-        document = Document(path)
-        text = "\n".join(p.text for table in document.tables for row in table.rows for cell in row.cells for p in cell.paragraphs)
-        assert "关键词  行业动态  ·  计算机视觉" in text
+        assert os.path.basename(path) == "每日AI早报-2026.08.03.pdf"
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+        assert "行业动态" in text
+        assert "计算机视觉" in text
         assert "问题—方法—结论" not in text
+        assert "聚焦最重要的 AI 动态" not in text
     finally:
         if os.path.exists(path):
             os.remove(path)

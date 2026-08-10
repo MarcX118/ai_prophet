@@ -197,7 +197,7 @@ function _setTriggerStatus(text, isError) {
 
 async function triggerDailyNews() {
   const btn = document.getElementById('btn-trigger-daily');
-  if (!confirm('确认立即触发一次早报推送？\n\n会执行：采集→去重→筛选→翻译→审核→生成 Word→推送企业微信')) return;
+  if (!confirm('确认立即触发一次早报推送？\n\n会执行：采集→去重→筛选→翻译→审核→生成 PDF→推送企业微信')) return;
   const originalContent = btn.innerHTML;
   btn.disabled = true;
   btn.querySelector('.action-copy strong').textContent = '正在提交早报任务…';
@@ -784,39 +784,123 @@ async function loadUsers() {
           ${!u.is_active ? '<span class="disabled">已禁用</span>' : ''}
           <div class="user-time">注册: ${formatDate(u.created_at)}</div>
         </div>
-        <select onchange="changeUserRole(${u.id}, this.value)" class="role-select">
-          <option value="individual" ${u.role==='individual'?'selected':''}>普通用户</option>
-          <option value="reviewer" ${u.role==='reviewer'?'selected':''}>审核员</option>
-          <option value="admin" ${u.role==='admin'?'selected':''}>管理员</option>
-          <option value="super_admin" ${u.role==='super_admin'?'selected':''}>超级管理员</option>
-        </select>
+        ${u.role === 'super_admin' ? `
+          <span class="role-locked" title="超级管理员是系统唯一角色，不可修改">
+            <svg><use href="#i-lock"/></svg><span>角色已锁定</span>
+          </span>
+        ` : `
+          <select onchange="changeUserRole(${u.id}, this)" class="role-select" data-current-role="${u.role}">
+            <option value="individual" ${u.role==='individual'?'selected':''}>普通用户</option>
+            <option value="reviewer" ${u.role==='reviewer'?'selected':''}>审核员</option>
+            <option value="admin" ${u.role==='admin'?'selected':''}>管理员</option>
+          </select>
+        `}
       </div>
     `).join('');
   } catch (e) { container.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`; }
 }
 
-async function changeUserRole(userId, newRole) {
-  try { await api('/users/role', { method: 'POST', body: { user_id: userId, role: newRole } }); showToast('角色已更新', 'success'); } 
-  catch (e) { showToast(e.message, 'error'); loadUsers(); }
+async function changeUserRole(userId, select) {
+  const newRole = select.value;
+  const previousRole = select.dataset.currentRole;
+  select.disabled = true;
+  try {
+    await api('/users/role', { method: 'POST', body: { user_id: userId, role: newRole } });
+    const badge = select.closest('.user-item')?.querySelector('.role-badge');
+    if (badge) {
+      badge.textContent = getRoleName(newRole);
+      badge.className = `role-badge role-${newRole}`;
+    }
+    select.dataset.currentRole = newRole;
+    showToast('角色已更新', 'success');
+  } catch (e) {
+    select.value = previousRole;
+    showToast(e.message, 'error');
+  } finally {
+    select.disabled = false;
+  }
 }
 
 // ====== 个人安全设置 ======
+function togglePasswordVisibility(inputId, button) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  button.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+  button.style.color = showing ? '' : 'var(--accent)';
+}
+
+function setCurrentPasswordFeedback(message) {
+  const input = document.getElementById('current-password');
+  const feedback = document.getElementById('current-password-feedback');
+  if (!input || !feedback) return;
+  input.classList.toggle('input-error', Boolean(message));
+  input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  feedback.className = 'password-feedback' + (message ? ' invalid' : '');
+  feedback.textContent = message || '';
+}
+
+function clearCurrentPasswordFeedback() {
+  setCurrentPasswordFeedback('');
+}
+
+function updatePasswordFeedback() {
+  const newPassword = document.getElementById('new-password').value;
+  const confirmPassword = document.getElementById('confirm-password').value;
+  const lengthFeedback = document.getElementById('password-length-feedback');
+  const matchFeedback = document.getElementById('password-match-feedback');
+
+  lengthFeedback.className = 'password-feedback' + (newPassword.length >= 8 ? ' valid' : (newPassword ? ' invalid' : ''));
+  lengthFeedback.textContent = newPassword.length >= 8 ? '✓ 密码长度符合要求' : '请使用至少 8 位字符';
+
+  if (!confirmPassword) {
+    matchFeedback.className = 'password-feedback';
+    matchFeedback.textContent = '';
+  } else if (newPassword === confirmPassword) {
+    matchFeedback.className = 'password-feedback valid';
+    matchFeedback.textContent = '✓ 两次输入一致';
+  } else {
+    matchFeedback.className = 'password-feedback invalid';
+    matchFeedback.textContent = '两次输入的新密码不一致';
+  }
+}
+
 async function changePassword() {
   const currentPassword = document.getElementById('current-password').value;
   const newPassword = document.getElementById('new-password').value;
   const confirmPassword = document.getElementById('confirm-password').value;
-  if (!currentPassword) return showToast('请输入当前密码', 'error');
+  const btn = document.getElementById('btn-change-password');
+  clearCurrentPasswordFeedback();
+  if (!currentPassword) {
+    setCurrentPasswordFeedback('请输入当前密码');
+    document.getElementById('current-password').focus();
+    return showToast('请输入当前密码', 'error');
+  }
   if (newPassword.length < 8) return showToast('新密码至少8位', 'error');
   if (newPassword !== confirmPassword) return showToast('两次输入的新密码不一致', 'error');
+  const originalContent = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner" style="width:16px;height:16px;margin-right:0"></span><span>正在修改…</span>';
   try {
     await api('/auth/change-password', {
       method: 'POST',
       body: { current_password: currentPassword, new_password: newPassword }
     });
+    btn.innerHTML = '<span>修改成功</span>';
     showToast('密码已修改，请重新登录', 'success');
     setTimeout(() => { window.location.href = '/login.html'; }, 800);
   } catch (e) {
-    showToast(e.message, 'error');
+    const message = e.message || '密码修改失败，请稍后重试';
+    if (message.includes('当前密码') || message.includes('原密码')) {
+      const input = document.getElementById('current-password');
+      setCurrentPasswordFeedback(message);
+      input.focus();
+      input.select();
+    }
+    showToast(message, 'error');
+    btn.disabled = false;
+    btn.innerHTML = originalContent;
   }
 }
 
@@ -857,12 +941,12 @@ async function loadReportsByDate(date) {
     container.innerHTML = items.map(report => `
       <div class="news-item">
         <div class="news-header">
-          <span class="source-tag">Word 早报</span>
+          <span class="source-tag">PDF 早报</span>
           <span class="time">推送时间：${formatDate(report.pushed_at)}</span>
         </div>
         <h4>${escapeHtml(report.title || report.filename)}</h4>
         <p class="news-summary">本期资讯 ${Number(report.news_count || 0)} 条 · 文件大小 ${(Number(report.file_size || 0) / 1024).toFixed(1)} KB</p>
-        <a href="${escapeHtml(report.report_path)}" class="btn-download" download="${escapeHtml(report.filename)}">下载 Word 副本</a>
+        <a href="${escapeHtml(report.report_path)}" class="btn-download" download="${escapeHtml(report.filename)}">下载 PDF 副本</a>
       </div>
     `).join('');
   } catch (e) { container.innerHTML = `<p style="color:#f87171">${escapeHtml(e.message)}</p>`; }
@@ -870,6 +954,8 @@ async function loadReportsByDate(date) {
 
 // ====== 论文精析 ======
 let paperPollTimer = null;
+let paperTaskPage = 1;
+const PAPER_TASK_PAGE_SIZE = 10;
 
 async function submitPaper() {
   const fileInput = document.getElementById('paper-file');
@@ -897,8 +983,8 @@ async function submitPaper() {
     fileInput.value = '';
     titleInput.value = '';
     const hint = document.getElementById('file-hint');
-    if (hint) { hint.textContent = '支持PDF格式，最大50MB'; hint.style.color = ''; }
-    loadPaperTasks();
+    if (hint) { hint.textContent = '仅支持 PDF，文件最大 50MB'; hint.style.color = ''; }
+    loadPaperTasks(1);
     startPolling();
   } catch (e) {
     showToast('上传失败: ' + e.message, 'error');
@@ -908,39 +994,169 @@ async function submitPaper() {
   }
 }
 
-async function loadPaperTasks() {
-  const container = document.getElementById('paper-tasks');
+function canViewAllPaperTasks() {
+  return !!currentUser && ['admin', 'super_admin'].includes(currentUser.role);
+}
+
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+function updatePaperDateDisplay(input, displayId) {
+  const display = document.getElementById(displayId);
+  if (!display || !input) return;
+  display.textContent = input.value || '请选择';
+  display.classList.toggle('has-value', Boolean(input.value));
+}
+
+function validatePaperDateFilters() {
+  const dateFrom = document.getElementById('paper-filter-date-from').value.trim();
+  const dateTo = document.getElementById('paper-filter-date-to').value.trim();
+  if (dateFrom && !isValidIsoDate(dateFrom)) {
+    showToast('开始日期格式应为 YYYY-MM-DD', 'error');
+    return false;
+  }
+  if (dateTo && !isValidIsoDate(dateTo)) {
+    showToast('结束日期格式应为 YYYY-MM-DD', 'error');
+    return false;
+  }
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    showToast('开始日期不能晚于结束日期', 'error');
+    return false;
+  }
+  return true;
+}
+
+function paperTaskQuery(page) {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(PAPER_TASK_PAGE_SIZE),
+  });
+  const filters = {
+    username: document.getElementById('paper-filter-username').value.trim(),
+    title: document.getElementById('paper-filter-title').value.trim(),
+    date_from: document.getElementById('paper-filter-date-from').value.trim(),
+    date_to: document.getElementById('paper-filter-date-to').value.trim(),
+    status: document.getElementById('paper-filter-status').value,
+  };
+  if (!canViewAllPaperTasks()) filters.username = '';
+  if (filters.date_from && !isValidIsoDate(filters.date_from)) filters.date_from = '';
+  if (filters.date_to && !isValidIsoDate(filters.date_to)) filters.date_to = '';
+  Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+  return params;
+}
+
+function configurePaperTaskView() {
+  const canViewAll = canViewAllPaperTasks();
+  const usernameFilter = document.getElementById('paper-filter-username');
+  usernameFilter.style.display = canViewAll ? 'block' : 'none';
+  if (!canViewAll) usernameFilter.value = '';
+  document.getElementById('paper-list-title').textContent = canViewAll ? '全部分析任务' : '我的分析任务';
+  updatePaperDateDisplay(document.getElementById('paper-filter-date-from'), 'paper-date-from-display');
+  updatePaperDateDisplay(document.getElementById('paper-filter-date-to'), 'paper-date-to-display');
+}
+
+function applyPaperFilters() {
+  if (!validatePaperDateFilters()) return;
+  loadPaperTasks(1);
+}
+
+function resetPaperFilters() {
+  ['paper-filter-username', 'paper-filter-title', 'paper-filter-date-from', 'paper-filter-date-to', 'paper-filter-status']
+    .forEach(id => { document.getElementById(id).value = ''; });
+  updatePaperDateDisplay(document.getElementById('paper-filter-date-from'), 'paper-date-from-display');
+  updatePaperDateDisplay(document.getElementById('paper-filter-date-to'), 'paper-date-to-display');
+  loadPaperTasks(1);
+}
+
+function changePaperTaskPage(page) {
+  if (page < 1) return;
+  loadPaperTasks(page);
+}
+
+function renderPaperPagination(data) {
+  const pagination = document.getElementById('paper-pagination');
+  const page = Number(data.page || 1);
+  const pages = Number(data.pages || 1);
+  if (!data.total) {
+    pagination.innerHTML = '';
+    return;
+  }
+  pagination.innerHTML = `
+    <span class="pagination-copy">第 ${page} / ${pages} 页</span>
+    <button class="btn-view" onclick="changePaperTaskPage(${page - 1})" ${page <= 1 ? 'disabled' : ''}>上一页</button>
+    <button class="btn-view" onclick="changePaperTaskPage(${page + 1})" ${page >= pages ? 'disabled' : ''}>下一页</button>
+  `;
+}
+
+async function deletePaperTask(taskId, button) {
+  const card = button.closest('.paper-task');
+  const title = card?.querySelector('.task-title')?.textContent || '该论文';
+  if (!confirm(`确认删除“${title}”？\n\n原始论文、精析报告和任务记录将一并删除，此操作不可恢复。`)) return;
+  const original = button.innerHTML;
+  button.disabled = true;
+  button.textContent = '正在删除…';
   try {
-    const data = await api('/papers/tasks');
+    const result = await api(`/papers/tasks/${taskId}`, { method: 'DELETE' });
+    const warning = (result.cleanup_warnings || []).join('；');
+    showToast(warning ? `任务已删除，${warning}` : '论文任务及相关文件已删除', warning ? 'error' : 'success');
+    loadPaperTasks(paperTaskPage);
+  } catch (e) {
+    button.disabled = false;
+    button.innerHTML = original;
+    showToast('删除失败: ' + e.message, 'error');
+  }
+}
+
+async function loadPaperTasks(page = paperTaskPage) {
+  const container = document.getElementById('paper-tasks');
+  configurePaperTaskView();
+  try {
+    const data = await api('/papers/tasks?' + paperTaskQuery(page).toString());
+    if (Number(data.page) > Number(data.pages)) {
+      return loadPaperTasks(Number(data.pages) || 1);
+    }
+    paperTaskPage = Number(data.page || 1);
     const tasks = data.items || [];
+    document.getElementById('paper-result-count').textContent = `共 ${Number(data.total || 0)} 条`;
+    renderPaperPagination(data);
     if (tasks.length === 0) {
-      container.innerHTML = '<div class="empty-state"><p>暂无分析任务</p></div>';
+      container.innerHTML = '<div class="empty-state"><p>没有符合条件的分析任务</p></div>';
+      stopPolling();
       return;
     }
     container.innerHTML = tasks.map(t => {
       const isRunning = ['pending', 'parsing', 'analyzing', 'generating'].includes(t.status);
       const isDone = t.status === 'completed';
       const isFailed = t.status === 'failed';
+      const canDelete = isDone || isFailed;
+      const reportEndpoint = `/api/papers/tasks/${Number(t.id)}/report`;
+      const owner = canViewAllPaperTasks() && t.username
+        ? `<span class="task-owner">${escapeHtml(t.username)}</span>` : '';
+      const actions = [];
+      if (t.report_url) {
+        actions.push(`<a href="${reportEndpoint}?disposition=inline" target="_blank" rel="noopener" class="btn-preview"><svg width="16" height="16"><use href="#i-eye"/></svg>在线预览</a>`);
+        actions.push(`<a href="${reportEndpoint}?disposition=attachment" class="btn-download"><svg width="16" height="16"><use href="#i-download"/></svg>下载 PDF</a>`);
+      }
+      if (canDelete) {
+        actions.push(`<button class="btn-del" onclick="deletePaperTask(${Number(t.id)}, this)"><svg width="16" height="16"><use href="#i-trash"/></svg>删除</button>`);
+      }
       return `
         <div class="paper-task ${isDone ? 'done' : ''} ${isFailed ? 'failed' : ''}">
           <div class="task-header">
-            <strong>${escapeHtml(t.title || '未命名论文')}</strong>
+            <div><strong class="task-title">${escapeHtml(t.title || '未命名论文')}</strong>${owner}</div>
             <span class="task-status status-${t.status}">${getStatusText(t.status)}</span>
           </div>
           <div class="task-filename">${escapeHtml(t.original_filename || '')}</div>
-          <div class="progress-bar"><div class="progress-fill" style="width:${t.progress}%"></div></div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, Number(t.progress || 0)))}%"></div></div>
           <div class="progress-text">${escapeHtml(t.progress_msg || '')}</div>
           ${t.analysis_result ? `<div class="task-result"><pre>${escapeHtml(t.analysis_result.substring(0, 2000))}</pre></div>` : ''}
-          ${t.report_url ? `
-            <div class="task-actions">
-              <a href="${t.report_url}" download="${escapeHtml((t.title || 'paper_report') + '.docx')}" class="btn-download">
-                ⬇️ 下载完整报告 (Word)
-              </a>
-              <a href="${t.report_url}" target="_blank" class="btn-preview">
-                👁️ 在新窗口打开
-              </a>
-            </div>
-          ` : ''}
+          ${actions.length ? `<div class="task-actions">${actions.join('')}</div>` : ''}
           ${t.error_msg ? `<div class="error-msg">错误: ${escapeHtml(t.error_msg)}</div>` : ''}
           <div class="task-time">提交时间: ${formatDate(t.created_at)}</div>
         </div>
@@ -989,9 +1205,14 @@ document.addEventListener('DOMContentLoaded', () => {
         hint.textContent = `已选择：${file.name}（${sizeMb} MB），点击"提交分析"开始`;
         hint.style.color = '#4ade80';
       } else {
-        hint.textContent = '支持PDF格式，最大50MB';
+        hint.textContent = '仅支持 PDF，文件最大 50MB';
         hint.style.color = '';
       }
     });
   }
+  document.querySelectorAll('.paper-filters input, .paper-filters select').forEach(control => {
+    control.addEventListener('keydown', event => {
+      if (event.key === 'Enter') applyPaperFilters();
+    });
+  });
 });

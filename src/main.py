@@ -7,6 +7,7 @@ import json
 import uuid
 import logging
 import shutil
+import re
 from io import BytesIO
 from datetime import datetime
 from contextlib import asynccontextmanager
@@ -749,8 +750,13 @@ async def api_update_user_role(
 ):
     if req.role not in ("individual", "reviewer", "admin", "super_admin"):
         raise HTTPException(status_code=400, detail="无效的角色")
-    if req.user_id == user["id"] and req.role != user["role"]:
-        raise HTTPException(status_code=400, detail="不能修改自己的角色")
+    target = next((item for item in database.get_all_users() if item["id"] == req.user_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if target["role"] == "super_admin":
+        raise HTTPException(status_code=400, detail="超级管理员角色不可修改")
+    if req.role == "super_admin":
+        raise HTTPException(status_code=400, detail="系统仅允许一个超级管理员")
     ok = database.update_user_role(req.user_id, req.role)
     if not ok:
         raise HTTPException(status_code=404, detail="用户不存在")
@@ -764,7 +770,7 @@ async def api_get_reports(
     date: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
-    """查询已成功推送到企业微信的 Word 早报副本。"""
+    """查询已成功推送到企业微信的 PDF 早报副本。"""
     items = database.get_daily_reports(date)
     return {"success": True, "items": items}
 
@@ -788,6 +794,43 @@ async def api_get_news_dates(user: dict = Depends(get_current_user)):
 
 
 # ========== 论文精析API ==========
+
+PAPER_TASK_STATUSES = {
+    "pending_review", "pending", "parsing", "analyzing", "generating", "completed", "failed"
+}
+
+
+def _validate_iso_date(value: str, field_name: str) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=f"{field_name}必须为 YYYY-MM-DD") from error
+
+
+def _can_access_paper_task(user: dict, task: dict) -> bool:
+    return int(task.get("user_id") or 0) == int(user["id"]) or user["role"] in ("admin", "super_admin")
+
+
+def _paper_task_file_path(raw_path: str, category: str) -> Optional[str]:
+    """解析任务文件路径，并确保目标严格位于指定数据目录中。"""
+    if not raw_path or raw_path.startswith(("http://", "https://")):
+        return None
+    base_dir = os.path.realpath(os.path.join(DATA_DIR, category))
+    if raw_path.startswith(("/files/", "files/")):
+        candidate = os.path.join(base_dir, os.path.basename(raw_path))
+    elif os.path.isabs(raw_path):
+        candidate = raw_path
+    else:
+        candidate = os.path.join(base_dir, os.path.basename(raw_path))
+    candidate = os.path.realpath(candidate)
+    try:
+        if os.path.commonpath([base_dir, candidate]) != base_dir:
+            return None
+    except ValueError:
+        return None
+    return candidate
 
 @app.post("/api/papers/upload")
 async def api_upload_paper(
@@ -901,14 +944,38 @@ async def api_upload_paper(
 
 
 @app.get("/api/papers/tasks")
-async def api_get_paper_tasks(user: dict = Depends(get_current_user)):
-    """获取用户的论文任务列表"""
-    # 超管可以看所有任务，其他人只能看自己的
-    if user["role"] == "super_admin":
-        tasks = database.get_paper_tasks(limit=50)
-    else:
-        tasks = database.get_paper_tasks(user_id=user["id"], limit=50)
-    return {"success": True, "items": tasks}
+async def api_get_paper_tasks(
+    username: str = "",
+    title: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    user: dict = Depends(get_current_user),
+):
+    """分页查询论文任务；管理员可看全部，其他角色只能看本人。"""
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise HTTPException(status_code=400, detail="分页参数无效")
+    if status and status not in PAPER_TASK_STATUSES:
+        raise HTTPException(status_code=400, detail="无效的任务状态")
+    date_from = _validate_iso_date(date_from, "开始日期")
+    date_to = _validate_iso_date(date_to, "结束日期")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="开始日期不能晚于结束日期")
+
+    can_view_all = user["role"] in ("admin", "super_admin")
+    result = database.query_paper_tasks(
+        user_id=None if can_view_all else user["id"],
+        username=username if can_view_all else "",
+        title=title,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+        page=page,
+        page_size=page_size,
+    )
+    return {"success": True, "can_view_all": can_view_all, **result}
 
 
 @app.get("/api/papers/tasks/{task_id}")
@@ -922,6 +989,77 @@ async def api_get_paper_task(
     if task["user_id"] != user["id"] and user["role"] not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="无权查看此任务")
     return {"success": True, "task": task}
+
+
+@app.get("/api/papers/tasks/{task_id}/report")
+async def api_get_paper_report(
+    task_id: int,
+    disposition: str = "inline",
+    user: dict = Depends(get_current_user),
+):
+    """按任务权限在线预览或下载论文精析 PDF。"""
+    if disposition not in ("inline", "attachment"):
+        raise HTTPException(status_code=400, detail="disposition必须为inline或attachment")
+    task = database.get_paper_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if not _can_access_paper_task(user, task):
+        raise HTTPException(status_code=403, detail="无权访问此报告")
+    report_path = _paper_task_file_path(str(task.get("report_path") or ""), "reports")
+    if not report_path or not os.path.isfile(report_path):
+        raise HTTPException(status_code=404, detail="报告文件不存在")
+    safe_title = re.sub(r'[\\/:*?"<>|\r\n]+', "_", str(task.get("title") or "论文精析报告")).strip()
+    download_name = f"{(safe_title or '论文精析报告')[:120]}.pdf"
+    return FileResponse(
+        report_path,
+        filename=download_name,
+        media_type="application/pdf",
+        content_disposition_type=disposition,
+    )
+
+
+@app.delete("/api/papers/tasks/{task_id}")
+async def api_delete_paper_task(
+    task_id: int,
+    user: dict = Depends(get_current_user),
+):
+    """删除有权限访问的终态论文任务，并清理原始论文和报告文件。"""
+    task = database.get_paper_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if not _can_access_paper_task(user, task):
+        raise HTTPException(status_code=403, detail="无权删除此任务")
+    if task.get("status") not in ("completed", "failed"):
+        raise HTTPException(status_code=409, detail="任务仍在处理或审核中，暂不能删除")
+    if not database.delete_terminal_paper_task(task_id):
+        raise HTTPException(status_code=409, detail="任务状态已变化，请刷新后重试")
+
+    removed: List[str] = []
+    cleanup_warnings: List[str] = []
+    for raw_path, category, label in (
+        (str(task.get("paper_path") or ""), "papers", "原始论文"),
+        (str(task.get("report_path") or ""), "reports", "精析报告"),
+    ):
+        path = _paper_task_file_path(raw_path, category)
+        if not path:
+            if raw_path:
+                cleanup_warnings.append(f"{label}路径无效，未清理")
+            continue
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+                removed.append(label)
+            elif raw_path:
+                cleanup_warnings.append(f"{label}文件不存在")
+        except OSError as error:
+            logger.warning("删除论文任务文件失败 task=%s path=%s: %s", task_id, path, error)
+            cleanup_warnings.append(f"{label}清理失败")
+    return {
+        "success": True,
+        "message": "论文任务已删除",
+        "removed_files": removed,
+        "cleanup_warnings": cleanup_warnings,
+    }
 
 
 # ========== 文件下载 ==========
@@ -953,11 +1091,8 @@ async def api_download_file(file_type: str, filename: str, request: Request):
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="文件不存在")
     
-    return FileResponse(
-        file_path,
-        filename=safe_name,
-        media_type="application/octet-stream"
-    )
+    media_type = "application/pdf" if safe_name.lower().endswith(".pdf") else "application/octet-stream"
+    return FileResponse(file_path, filename=safe_name, media_type=media_type)
 
 
 # ========== 前端静态文件挂载 ==========

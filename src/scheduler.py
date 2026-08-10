@@ -408,7 +408,7 @@ def _process_paper_task(task: dict):
                 reports_dir = os.path.join(DATA_DIR, "reports")
                 os.makedirs(reports_dir, exist_ok=True)
                 safe_title = "".join(c for c in title[:50] if c.isalnum() or c in (' ', '-', '_')).strip()
-                local_name = f"paper_{task_id}_{safe_title or 'report'}.docx"
+                local_name = f"paper_{task_id}_{safe_title or 'report'}.pdf"
                 local_path = os.path.join(reports_dir, local_name)
                 try:
                     resp = requests.get(report_url, timeout=60)

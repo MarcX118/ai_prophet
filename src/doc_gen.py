@@ -1,17 +1,35 @@
-"""文档生成工具 - 使用python-docx生成Word文档（替代coze_coding_dev_sdk）"""
+"""PDF 报告生成工具。
+
+使用 ReportLab 直接排版，避免依赖 Office/LibreOffice 转换；中文正文与数学符号
+分别使用适合的字体，并对 Markdown、常见 LaTeX 上下标及独立公式做轻量转换。
+"""
+from __future__ import annotations
+
+import datetime
+import html
+import logging
 import os
 import re
-import datetime
-import logging
-from typing import Any, Dict, Optional, List
-from docx import Document
-from docx.shared import Pt, Inches, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
-from docx.enum.style import WD_STYLE_TYPE
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from typing import Any, Dict, List, Optional, Sequence
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    HRFlowable,
+    KeepTogether,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,347 +37,378 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 REPORTS_DIR = os.path.join(DATA_DIR, "reports")
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
-
-def _add_heading(doc: Document, text: str, level: int = 1) -> None:
-    """添加标题"""
-    heading = doc.add_heading(text, level=level)
-    for run in heading.runs:
-        run.font.name = "Microsoft YaHei"
-        run.font.color.rgb = RGBColor(0x1e, 0x40, 0xaf) if level == 1 else RGBColor(0x33, 0x33, 0x33)
+BODY_FONT = "AIProphetCJK"
+BODY_FONT_BOLD = "AIProphetCJKBold"
+MATH_FONT = "AIProphetMath"
+_FONTS_REGISTERED = False
 
 
-def _add_paragraph(doc: Document, text: str, bold: bool = False, italic: bool = False,
-                   color: Optional[tuple] = None, font_size: int = 11) -> None:
-    """添加段落"""
-    p = doc.add_paragraph()
-    run = p.add_run(text)
-    run.font.name = "Microsoft YaHei"
-    run.font.size = Pt(font_size)
-    run.bold = bold
-    run.italic = italic
-    if color:
-        run.font.color.rgb = RGBColor(*color)
+def _first_existing(paths: Sequence[str]) -> Optional[str]:
+    return next((path for path in paths if os.path.isfile(path)), None)
 
 
-def _add_separator(doc: Document) -> None:
-    """添加分隔线"""
-    p = doc.add_paragraph()
-    run = p.add_run("─" * 60)
-    run.font.color.rgb = RGBColor(0xcc, 0xcc, 0xcc)
-    run.font.size = Pt(8)
+def _register_fonts() -> None:
+    """注册跨平台字体；容器使用文泉驿/DejaVu，本机优先使用微软雅黑。"""
+    global _FONTS_REGISTERED
+    if _FONTS_REGISTERED:
+        return
+
+    regular = _first_existing([
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\simsun.ttc",
+    ])
+    bold = _first_existing([
+        r"C:\Windows\Fonts\msyhbd.ttc",
+        r"C:\Windows\Fonts\simhei.ttf",
+        regular or "",
+    ])
+    math_font = _first_existing([
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        r"C:\Windows\Fonts\DejaVuSans.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ])
+
+    try:
+        if regular:
+            pdfmetrics.registerFont(TTFont(BODY_FONT, regular, subfontIndex=0))
+            pdfmetrics.registerFont(TTFont(BODY_FONT_BOLD, bold or regular, subfontIndex=0))
+        else:
+            pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+            globals()["BODY_FONT"] = "STSong-Light"
+            globals()["BODY_FONT_BOLD"] = "STSong-Light"
+    except Exception as exc:
+        logger.warning("中文字体注册失败，使用 PDF 内置中文字体: %s", exc)
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+        globals()["BODY_FONT"] = "STSong-Light"
+        globals()["BODY_FONT_BOLD"] = "STSong-Light"
+
+    try:
+        if math_font:
+            pdfmetrics.registerFont(TTFont(MATH_FONT, math_font))
+        else:
+            globals()["MATH_FONT"] = BODY_FONT
+    except Exception as exc:
+        logger.warning("数学字体注册失败，使用正文字体: %s", exc)
+        globals()["MATH_FONT"] = BODY_FONT
+
+    _FONTS_REGISTERED = True
 
 
-def _set_run_font(run, name: str = "Microsoft YaHei", size: int = 11,
-                  bold: bool = False, color: Optional[tuple] = None) -> None:
-    run.font.name = name
-    run._element.rPr.rFonts.set(qn("w:eastAsia"), name)
-    run.font.size = Pt(size)
-    run.bold = bold
-    if color:
-        run.font.color.rgb = RGBColor(*color)
+def _styles() -> Dict[str, ParagraphStyle]:
+    _register_fonts()
+    base = getSampleStyleSheet()
+    return {
+        "body": ParagraphStyle(
+            "BodyCN", parent=base["BodyText"], fontName=BODY_FONT,
+            fontSize=10.5, leading=17, textColor=colors.HexColor("#334155"),
+            alignment=TA_JUSTIFY, wordWrap="CJK", spaceAfter=7,
+        ),
+        "small": ParagraphStyle(
+            "SmallCN", parent=base["BodyText"], fontName=BODY_FONT,
+            fontSize=8.5, leading=13, textColor=colors.HexColor("#64748B"), wordWrap="CJK",
+        ),
+        "title": ParagraphStyle(
+            "TitleCN", parent=base["Title"], fontName=BODY_FONT_BOLD,
+            fontSize=22, leading=31, alignment=TA_CENTER,
+            textColor=colors.HexColor("#1E40AF"), wordWrap="CJK", spaceAfter=8,
+        ),
+        "h1": ParagraphStyle(
+            "H1CN", parent=base["Heading1"], fontName=BODY_FONT_BOLD,
+            fontSize=16, leading=24, textColor=colors.HexColor("#1E40AF"),
+            wordWrap="CJK", spaceBefore=14, spaceAfter=8,
+        ),
+        "h2": ParagraphStyle(
+            "H2CN", parent=base["Heading2"], fontName=BODY_FONT_BOLD,
+            fontSize=13, leading=20, textColor=colors.HexColor("#1E293B"),
+            wordWrap="CJK", spaceBefore=11, spaceAfter=6,
+        ),
+        "h3": ParagraphStyle(
+            "H3CN", parent=base["Heading3"], fontName=BODY_FONT_BOLD,
+            fontSize=11.5, leading=18, textColor=colors.HexColor("#334155"),
+            wordWrap="CJK", spaceBefore=8, spaceAfter=5,
+        ),
+        "formula": ParagraphStyle(
+            "Formula", parent=base["BodyText"], fontName=MATH_FONT,
+            fontSize=11, leading=19, alignment=TA_CENTER,
+            textColor=colors.HexColor("#0F172A"), spaceBefore=7, spaceAfter=9,
+        ),
+        "quote": ParagraphStyle(
+            "QuoteCN", parent=base["BodyText"], fontName=BODY_FONT,
+            fontSize=9.5, leading=16, leftIndent=10 * mm, rightIndent=5 * mm,
+            borderColor=colors.HexColor("#CBD5E1"), borderWidth=1,
+            borderPadding=(5, 8, 5, 8), backColor=colors.HexColor("#F8FAFC"),
+            textColor=colors.HexColor("#475569"), wordWrap="CJK", spaceAfter=8,
+        ),
+        "list": ParagraphStyle(
+            "ListCN", parent=base["BodyText"], fontName=BODY_FONT,
+            fontSize=10.5, leading=17, leftIndent=7 * mm, firstLineIndent=-4 * mm,
+            textColor=colors.HexColor("#334155"), wordWrap="CJK", spaceAfter=4,
+        ),
+    }
 
 
-def _shade_cell(cell, fill: str) -> None:
-    tc_pr = cell._tc.get_or_add_tcPr()
-    shading = OxmlElement("w:shd")
-    shading.set(qn("w:fill"), fill)
-    tc_pr.append(shading)
+_GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε",
+    "theta": "θ", "lambda": "λ", "mu": "μ", "pi": "π", "rho": "ρ",
+    "sigma": "σ", "tau": "τ", "phi": "φ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Sigma": "Σ",
+    "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
+_OPERATORS = {
+    "times": "×", "cdot": "·", "pm": "±", "leq": "≤", "geq": "≥",
+    "neq": "≠", "approx": "≈", "infty": "∞", "sum": "∑", "prod": "∏",
+    "int": "∫", "partial": "∂", "nabla": "∇", "rightarrow": "→",
+    "leftarrow": "←", "leftrightarrow": "↔", "in": "∈", "notin": "∉",
+}
 
 
-def _set_cell_margins(cell, top: int = 150, start: int = 180,
-                      bottom: int = 150, end: int = 180) -> None:
-    tc = cell._tc
-    tc_pr = tc.get_or_add_tcPr()
-    tc_mar = tc_pr.first_child_found_in("w:tcMar")
-    if tc_mar is None:
-        tc_mar = OxmlElement("w:tcMar")
-        tc_pr.append(tc_mar)
-    for margin, value in (("top", top), ("start", start), ("bottom", bottom), ("end", end)):
-        node = tc_mar.find(qn(f"w:{margin}"))
-        if node is None:
-            node = OxmlElement(f"w:{margin}")
-            tc_mar.append(node)
-        node.set(qn("w:w"), str(value))
-        node.set(qn("w:type"), "dxa")
-
-
-def _add_hyperlink(paragraph, text: str, url: str) -> None:
-    relationship_id = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), relationship_id)
-    run_node = OxmlElement("w:r")
-    run_props = OxmlElement("w:rPr")
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "2563EB")
-    underline = OxmlElement("w:u")
-    underline.set(qn("w:val"), "single")
-    run_props.extend((color, underline))
-    run_node.append(run_props)
-    text_node = OxmlElement("w:t")
-    text_node.text = text
-    run_node.append(text_node)
-    hyperlink.append(run_node)
-    paragraph._p.append(hyperlink)
-
-
-def generate_daily_report_docx(items: List[Dict[str, Any]], generated_at: datetime.datetime) -> str:
-    """生成面向企业微信快速扫读的结构化 TOP 10 Word 早报。"""
-    doc = Document()
-    section = doc.sections[0]
-    section.top_margin = Inches(0.65)
-    section.bottom_margin = Inches(0.65)
-    section.left_margin = Inches(0.75)
-    section.right_margin = Inches(0.75)
-
-    normal = doc.styles["Normal"]
-    normal.font.name = "Microsoft YaHei"
-    normal._element.rPr.rFonts.set(qn("w:eastAsia"), "Microsoft YaHei")
-    normal.font.size = Pt(10.5)
-    normal.paragraph_format.space_after = Pt(5)
-    normal.paragraph_format.line_spacing = 1.18
-
-    doc.core_properties.title = f"AI先知每日技术早报 {generated_at:%Y-%m-%d}"
-    doc.core_properties.subject = "本轮采集资讯 TOP 10"
-
-    title = doc.add_paragraph()
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    title.paragraph_format.space_after = Pt(3)
-    title_run = title.add_run("AI先知 · 每日技术早报")
-    _set_run_font(title_run, size=23, bold=True, color=(30, 64, 175))
-
-    subtitle = doc.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle.paragraph_format.space_after = Pt(14)
-    subtitle_run = subtitle.add_run(
-        f"{generated_at:%Y年%m月%d日}  |  本轮精选 TOP {len(items)}  |  快速扫读版"
+def _latex_to_markup(expression: str) -> str:
+    """将常见 LaTeX 变成 ReportLab 可排版的 Unicode/上下标标记。"""
+    value = expression.strip()
+    value = re.sub(
+        r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}",
+        lambda m: f"<super>{html.escape(m.group(1))}</super>⁄<sub>{html.escape(m.group(2))}</sub>",
+        value,
     )
-    _set_run_font(subtitle_run, size=10, color=(100, 116, 139))
+    value = re.sub(r"\\sqrt\s*\{([^{}]+)\}", r"√(\1)", value)
+    for command, symbol in {**_GREEK, **_OPERATORS}.items():
+        value = value.replace(f"\\{command}", symbol)
+    value = value.replace("\\left", "").replace("\\right", "")
+    value = re.sub(r"\^\{([^{}]+)\}", r"<super>\1</super>", value)
+    value = re.sub(r"_\{([^{}]+)\}", r"<sub>\1</sub>", value)
+    value = re.sub(r"\^([A-Za-z0-9+\-])", r"<super>\1</super>", value)
+    value = re.sub(r"_([A-Za-z0-9+\-])", r"<sub>\1</sub>", value)
+    value = value.replace("\\,", " ").replace("\\;", " ").replace("\\ ", " ")
+    value = re.sub(r"\\(?:mathrm|mathbf|text)\s*\{([^{}]+)\}", r"\1", value)
+    value = value.replace("{", "").replace("}", "")
+    # 保留上面生成的安全标签，同时转义公式中可能出现的 XML 字符。
+    placeholders: List[str] = []
+    def protect(match: re.Match[str]) -> str:
+        placeholders.append(match.group(0))
+        return f"@@TAG{len(placeholders) - 1}@@"
+    value = re.sub(r"</?(?:super|sub)>", protect, value)
+    value = html.escape(value)
+    for index, tag in enumerate(placeholders):
+        value = value.replace(f"@@TAG{index}@@", tag)
+    return f'<font name="{MATH_FONT}">{value}</font>'
 
-    banner = doc.add_table(rows=1, cols=1)
-    banner.autofit = True
-    banner_cell = banner.cell(0, 0)
-    banner_cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-    _shade_cell(banner_cell, "EFF6FF")
-    _set_cell_margins(banner_cell, 150, 220, 150, 220)
-    banner_p = banner_cell.paragraphs[0]
-    banner_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    banner_run = banner_p.add_run("聚焦最重要的 AI 动态：中文标题、核心摘要、受控标签、原始链接")
-    _set_run_font(banner_run, size=10, bold=True, color=(30, 64, 175))
 
-    doc.add_paragraph().paragraph_format.space_after = Pt(0)
+def _inline_markup(text: Any) -> str:
+    """转义正文并处理链接、强调和行内公式。"""
+    raw = str(text or "").strip()
+    tokens: List[str] = []
+
+    def stash(value: str) -> str:
+        tokens.append(value)
+        return f"@@TOKEN{len(tokens) - 1}@@"
+
+    raw = re.sub(r"\$([^$\n]+)\$", lambda m: stash(_latex_to_markup(m.group(1))), raw)
+    raw = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)]+)\)",
+        lambda m: stash(f'<link href="{html.escape(m.group(2), quote=True)}" color="#2563EB">{html.escape(m.group(1))}</link>'),
+        raw,
+    )
+    value = html.escape(raw)
+    value = re.sub(r"\*\*([^*]+)\*\*", rf'<font name="{BODY_FONT_BOLD}">\1</font>', value)
+    value = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", value)
+    value = re.sub(r"`([^`]+)`", rf'<font name="{MATH_FONT}" backColor="#F1F5F9">\1</font>', value)
+    for index, token in enumerate(tokens):
+        value = value.replace(f"@@TOKEN{index}@@", token)
+    return value
+
+
+def _sanitize_report_text(value: Any) -> str:
+    """移除面向模型的说明性文案，避免其进入最终早报。"""
+    text = str(value or "")
+    blocked = (
+        "聚焦最重要的 AI 动态：中文标题、核心摘要、受控标签、原始链接",
+        "聚焦最重要的AI动态：中文标题、核心摘要、受控标签、原始链接",
+    )
+    for phrase in blocked:
+        text = text.replace(phrase, "")
+    return text.strip()
+
+
+def _page_footer(canvas, document) -> None:
+    canvas.saveState()
+    canvas.setStrokeColor(colors.HexColor("#E2E8F0"))
+    canvas.line(20 * mm, 14 * mm, A4[0] - 20 * mm, 14 * mm)
+    canvas.setFont(BODY_FONT, 8)
+    canvas.setFillColor(colors.HexColor("#94A3B8"))
+    canvas.drawString(20 * mm, 9 * mm, "AI先知情报智能体")
+    canvas.drawRightString(A4[0] - 20 * mm, 9 * mm, f"第 {document.page} 页")
+    canvas.restoreState()
+
+
+def _pdf_document(filepath: str, title: str) -> SimpleDocTemplate:
+    return SimpleDocTemplate(
+        filepath, pagesize=A4, title=title, author="AI先知情报智能体",
+        leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm, bottomMargin=20 * mm,
+    )
+
+
+def generate_daily_report_pdf(items: List[Dict[str, Any]], generated_at: datetime.datetime) -> str:
+    """生成适合企微阅读的 TOP 10 PDF 早报。"""
+    styles = _styles()
+    filename = f"每日AI早报-{generated_at:%Y.%m.%d}.pdf"
+    filepath = os.path.join(REPORTS_DIR, filename)
+    story: List[Any] = [
+        Paragraph("AI先知 · 每日AI早报", styles["title"]),
+        Paragraph(f"{generated_at:%Y年%m月%d日}", ParagraphStyle(
+            "DailySubtitle", parent=styles["small"], alignment=TA_CENTER, spaceAfter=12,
+        )),
+        HRFlowable(width="100%", thickness=1, color=colors.HexColor("#BFDBFE"), spaceAfter=10),
+    ]
 
     for index, item in enumerate(items, 1):
-        card = doc.add_table(rows=1, cols=1)
-        card.autofit = True
-        cell = card.cell(0, 0)
-        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
-        _shade_cell(cell, "F8FAFC" if index % 2 else "FFFFFF")
-        _set_cell_margins(cell, 170, 220, 170, 220)
+        title = _sanitize_report_text(item.get("title") or "无标题")
+        summary = _sanitize_report_text(item.get("summary") or "暂无摘要。")
+        source = _sanitize_report_text(item.get("source") or "原始来源")
+        tags = [_sanitize_report_text(tag) for tag in (item.get("tags") or [])]
+        tags = [tag for tag in tags if tag]
+        url = str(item.get("url") or "").strip()
 
-        heading = cell.paragraphs[0]
-        heading.paragraph_format.space_after = Pt(7)
-        number_run = heading.add_run(f"{index:02d}  ")
-        _set_run_font(number_run, size=12, bold=True, color=(37, 99, 235))
-        title_run = heading.add_run(str(item.get("title") or "无标题"))
-        _set_run_font(title_run, size=13, bold=True, color=(15, 23, 42))
-
-        summary = cell.add_paragraph()
-        summary.paragraph_format.space_after = Pt(7)
-        label = summary.add_run("核心摘要  ")
-        _set_run_font(label, size=10, bold=True, color=(71, 85, 105))
-        summary_run = summary.add_run(str(item.get("summary") or "暂无摘要。"))
-        _set_run_font(summary_run, size=10, color=(51, 65, 85))
-
-        tags = [str(tag).strip() for tag in (item.get("tags") or []) if str(tag).strip()]
+        card: List[Any] = [
+            Paragraph(
+                f'<font color="#2563EB">{index:02d}</font>  {_inline_markup(title)}',
+                styles["h2"],
+            ),
+            Paragraph(_inline_markup(summary), styles["body"]),
+        ]
         if tags:
-            tag_p = cell.add_paragraph()
-            tag_p.paragraph_format.space_after = Pt(7)
-            tag_label = tag_p.add_run("关键词  ")
-            _set_run_font(tag_label, size=9, bold=True, color=(71, 85, 105))
-            tag_run = tag_p.add_run("  ·  ".join(tags[:6]))
-            _set_run_font(tag_run, size=9, color=(37, 99, 235))
-
-        link_p = cell.add_paragraph()
-        link_p.paragraph_format.space_after = Pt(0)
-        source = str(item.get("source") or "原始来源")
-        source_run = link_p.add_run(f"{source}  ·  ")
-        _set_run_font(source_run, size=9, color=(100, 116, 139))
-        url = str(item.get("url") or "")
+            card.append(Paragraph(
+                f'<font name="{BODY_FONT_BOLD}" color="#475569">关键词：</font>'
+                + " · ".join(_inline_markup(tag) for tag in tags[:6]),
+                styles["small"],
+            ))
+        source_line = f'<font color="#64748B">{_inline_markup(source)}</font>'
         if url:
-            _add_hyperlink(link_p, "查看原始链接 ↗", url)
-        else:
-            missing_run = link_p.add_run("原始链接暂缺")
-            _set_run_font(missing_run, size=9, color=(148, 163, 184))
+            source_line += f'　<link href="{html.escape(url, quote=True)}" color="#2563EB">查看原文 ↗</link>'
+        card.append(Paragraph(source_line, styles["small"]))
+        story.extend([
+            KeepTogether(card),
+            Spacer(1, 4 * mm),
+            HRFlowable(width="100%", thickness=0.45, color=colors.HexColor("#E2E8F0")),
+            Spacer(1, 2 * mm),
+        ])
 
-        spacer = doc.add_paragraph()
-        spacer.paragraph_format.space_after = Pt(1)
-
-    footer = section.footer.paragraphs[0]
-    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    footer_run = footer.add_run(f"AI先知情报智能体自动生成  ·  {generated_at:%Y-%m-%d %H:%M}")
-    _set_run_font(footer_run, size=8, color=(148, 163, 184))
-
-    filename = f"AI先知每日早报_{generated_at:%Y-%m-%d_%H%M%S}.docx"
-    filepath = os.path.join(REPORTS_DIR, filename)
-    doc.save(filepath)
-    logger.info("每日早报 Word 已生成: %s", filepath)
+    _pdf_document(filepath, f"每日AI早报 {generated_at:%Y-%m-%d}").build(
+        story, onFirstPage=_page_footer, onLaterPages=_page_footer,
+    )
+    logger.info("每日早报 PDF 已生成: %s", filepath)
     return filepath
 
 
-def _parse_inline_formatting(p, text: str) -> None:
-    """解析简单行内格式：**bold** *italic* [text](url)"""
-    # 简化处理：去掉markdown标记，显示纯文本
-    clean = re.sub(r'\*\*(.*?)\*\*', r'\1', text)
-    clean = re.sub(r'\*(.*?)\*', r'\1', clean)
-    clean = re.sub(r'\[(.*?)\]\(.*?\)', r'\1', clean)
-    run = p.add_run(clean)
-    run.font.name = "Microsoft YaHei"
-    run.font.size = Pt(11)
+def _table_flowable(rows: List[List[str]], styles: Dict[str, ParagraphStyle], available_width: float) -> Table:
+    column_count = max(len(row) for row in rows)
+    normalized = [row + [""] * (column_count - len(row)) for row in rows]
+    cells = [[Paragraph(_inline_markup(cell), styles["small"]) for cell in row] for row in normalized]
+    table = Table(cells, colWidths=[available_width / column_count] * column_count, repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DBEAFE")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+        ("FONTNAME", (0, 0), (-1, 0), BODY_FONT_BOLD),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    return table
 
 
-def generate_docx_from_markdown(markdown_content: str, title: str) -> str:
-    """从Markdown内容生成Word文档，返回本地文件路径"""
-    doc = Document()
-
-    # 设置默认字体
-    style = doc.styles["Normal"]
-    style.font.name = "Microsoft YaHei"
-    style.font.size = Pt(11)
-
-    lines: List[str] = markdown_content.split("\n")
-    i: int = 0
-    in_table: bool = False
-    table_rows: List[List[str]] = []
-
+def _markdown_story(markdown_content: str, styles: Dict[str, ParagraphStyle], available_width: float) -> List[Any]:
+    lines = markdown_content.splitlines()
+    story: List[Any] = []
+    i = 0
     while i < len(lines):
-        line: str = lines[i].strip()
-
-        # 空行
+        line = lines[i].strip()
         if not line:
             i += 1
             continue
-
-        # 分隔线
-        if line.startswith("---"):
-            _add_separator(doc)
+        if line in ("---", "***", "___"):
+            story.append(HRFlowable(width="100%", thickness=0.6, color=colors.HexColor("#CBD5E1"), spaceBefore=5, spaceAfter=8))
             i += 1
             continue
-
-        # H1标题
-        if line.startswith("# ") and not line.startswith("## "):
-            text = line[2:].strip()
-            _add_heading(doc, text, level=1)
-            i += 1
-            continue
-
-        # H2标题
-        if line.startswith("## ") and not line.startswith("### "):
-            text = line[3:].strip()
-            _add_heading(doc, text, level=2)
-            i += 1
-            continue
-
-        # H3标题
-        if line.startswith("### "):
-            text = line[4:].strip()
-            _add_heading(doc, text, level=3)
-            i += 1
-            continue
-
-        # 引用块
-        if line.startswith(">"):
-            text = line.lstrip("> ").strip()
-            # 收集多行引用
-            quote_lines: List[str] = [text]
-            j = i + 1
-            while j < len(lines) and lines[j].strip().startswith(">"):
-                quote_lines.append(lines[j].strip().lstrip("> "))
-                j += 1
-            p = doc.add_paragraph()
-            p.paragraph_format.left_indent = Inches(0.3)
-            run = p.add_run("\n".join(quote_lines))
-            run.font.name = "Microsoft YaHei"
-            run.font.size = Pt(10)
-            run.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
-            run.italic = True
-            i = j
-            continue
-
-        # 表格（简单处理）
-        if "|" in line and ("---" in lines[i + 1] if i + 1 < len(lines) else False):
-            table_rows = []
-            header = [c.strip() for c in line.strip("|").split("|")]
-            table_rows.append(header)
-            i += 2  # 跳过分隔行
-            while i < len(lines) and "|" in lines[i]:
-                row = [c.strip() for c in lines[i].strip("|").split("|")]
-                table_rows.append(row)
+        if line.startswith("$$") or line.startswith("\\["):
+            closing = "$$" if line.startswith("$$") else "\\]"
+            expression = line[2:]
+            if expression.endswith(closing) and len(expression) > len(closing):
+                expression = expression[:-len(closing)]
                 i += 1
-            if table_rows:
-                tbl = doc.add_table(rows=len(table_rows), cols=len(table_rows[0]))
-                tbl.style = "Light Grid Accent 1"
-                for ri, row in enumerate(table_rows):
-                    for ci, cell in enumerate(row):
-                        if ci < len(tbl.rows[ri].cells):
-                            tbl.rows[ri].cells[ci].text = cell.replace("**", "").replace("*", "")
-                            for p in tbl.rows[ri].cells[ci].paragraphs:
-                                for run in p.runs:
-                                    run.font.name = "Microsoft YaHei"
-                                    run.font.size = Pt(10)
-                                    if ri == 0:
-                                        run.bold = True
+            else:
+                parts = [expression]
+                i += 1
+                while i < len(lines) and closing not in lines[i]:
+                    parts.append(lines[i].strip())
+                    i += 1
+                if i < len(lines):
+                    parts.append(lines[i].split(closing, 1)[0].strip())
+                    i += 1
+                expression = " ".join(parts)
+            story.append(Paragraph(_latex_to_markup(expression), styles["formula"]))
             continue
-
-        # 有序列表
-        list_match = re.match(r'^(\d+)\.\s+(.*)', line)
-        if list_match:
-            num, text = list_match.groups()
-            p = doc.add_paragraph(style="List Number")
-            _parse_inline_formatting(p, text)
+        heading = re.match(r"^(#{1,3})\s+(.+)$", line)
+        if heading:
+            level = len(heading.group(1))
+            story.append(Paragraph(_inline_markup(heading.group(2)), styles["h1" if level == 1 else f"h{level}"]))
+            i += 1
+            continue
+        if "|" in line and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-+", lines[i + 1]):
+            rows = [[cell.strip() for cell in line.strip("|").split("|")]]
+            i += 2
+            while i < len(lines) and "|" in lines[i]:
+                rows.append([cell.strip() for cell in lines[i].strip().strip("|").split("|")])
+                i += 1
+            story.extend([_table_flowable(rows, styles, available_width), Spacer(1, 3 * mm)])
+            continue
+        if line.startswith(">"):
+            quote_lines: List[str] = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                quote_lines.append(lines[i].strip().lstrip("> "))
+                i += 1
+            story.append(Paragraph(_inline_markup(" ".join(quote_lines)), styles["quote"]))
+            continue
+        list_item = re.match(r"^(?:[-*+] |(\d+)\.\s+)(.+)$", line)
+        if list_item:
+            bullet = f"{list_item.group(1)}." if list_item.group(1) else "•"
+            story.append(Paragraph(f"{bullet}　{_inline_markup(list_item.group(2))}", styles["list"]))
             i += 1
             continue
 
-        # 普通段落
-        p = doc.add_paragraph()
-        _parse_inline_formatting(p, line)
+        paragraph_lines = [line]
         i += 1
+        while i < len(lines) and lines[i].strip() and not re.match(
+            r"^(#{1,3})\s+|^>|^\$\$|^\\\[|^(?:[-*+] |\d+\.\s+)|^(?:---|\*\*\*|___)$",
+            lines[i].strip(),
+        ):
+            if "|" in lines[i] and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-+", lines[i + 1]):
+                break
+            paragraph_lines.append(lines[i].strip())
+            i += 1
+        story.append(Paragraph(_inline_markup(" ".join(paragraph_lines)), styles["body"]))
+    return story
 
-    # 保存文件
-    now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename: str = f"{title}_{now}.docx"
-    filepath: str = os.path.join(REPORTS_DIR, filename)
-    doc.save(filepath)
-    logger.info(f"Word文档已生成: {filepath}")
+
+def generate_pdf_from_markdown(markdown_content: str, title: str) -> str:
+    """将 Markdown 论文精析生成统一字体、公式增强排版的 PDF。"""
+    styles = _styles()
+    safe_title = re.sub(r"[^\w\-.]+", "_", title, flags=re.UNICODE).strip("_") or "paper_report"
+    filepath = os.path.join(REPORTS_DIR, f"{safe_title}.pdf")
+    document = _pdf_document(filepath, title)
+    story = _markdown_story(markdown_content, styles, document.width)
+    document.build(story, onFirstPage=_page_footer, onLaterPages=_page_footer)
+    logger.info("论文精析 PDF 已生成: %s", filepath)
     return filepath
 
 
 def generate_report_html(title: str, content: str) -> str:
-    """生成HTML报告（备用），返回文件路径"""
+    """生成 HTML 报告（兼容保留）。"""
     now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename: str = f"{title}_{now}.html"
-    filepath: str = os.path.join(REPORTS_DIR, filename)
-    
-    html = f"""<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>{title}</title>
-    <style>
-        body {{ font-family: "Microsoft YaHei", "SimHei", sans-serif; max-width: 900px; margin: 40px auto; padding: 20px; line-height: 1.8; color: #333; }}
-        h1 {{ color: #1e40af; border-bottom: 3px solid #1e40af; padding-bottom: 10px; }}
-        h2 {{ color: #333; border-left: 4px solid #1e40af; padding-left: 12px; margin-top: 30px; }}
-        h3 {{ color: #555; }}
-        blockquote {{ border-left: 4px solid #ddd; margin: 15px 0; padding: 10px 20px; background: #f9f9f9; color: #666; }}
-        a {{ color: #1e40af; text-decoration: none; }}
-        a:hover {{ text-decoration: underline; }}
-        hr {{ border: none; border-top: 1px solid #ddd; margin: 30px 0; }}
-        .meta {{ color: #888; font-size: 12px; }}
-    </style>
-</head>
-<body>
-{content}
-</body>
-</html>"""
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(html)
+    filepath = os.path.join(REPORTS_DIR, f"{title}_{now}.html")
+    with open(filepath, "w", encoding="utf-8") as report_file:
+        report_file.write(f"<!doctype html><meta charset='utf-8'><title>{html.escape(title)}</title>{content}")
     return filepath

@@ -26,10 +26,10 @@
 | news_translate_node | `src/graphs/nodes/news_translate_node.py` | agent | 英文标题翻译为中文 |
 | sensitive_check_node | `src/graphs/nodes/sensitive_check_node.py` | task | 敏感词规则检测 |
 | fact_check_node | `src/graphs/nodes/fact_check_node.py` | agent | LLM事实核查+审核分流 |
-| daily_report_gen_node | `src/graphs/nodes/daily_report_gen_node.py` | task | DOCX早报生成 |
+| daily_report_gen_node | `src/graphs/nodes/daily_report_gen_node.py` | task | PDF早报生成 |
 | paper_parse_node | `src/graphs/nodes/paper_parse_node.py` | task | PDF论文文本提取 |
 | paper_analysis_node | `src/graphs/nodes/paper_analysis_node.py` | agent | LLM论文结构化分析 |
-| paper_report_gen_node | `src/graphs/nodes/paper_report_gen_node.py` | task | DOCX论文报告生成 |
+| paper_report_gen_node | `src/graphs/nodes/paper_report_gen_node.py` | task | PDF论文报告生成 |
 | wechat_receive_node | `src/graphs/nodes/wechat_receive_node.py` | task | 企微消息解析/路由 |
 | wechat_push_node | `src/graphs/nodes/wechat_push_node.py` | task | 企微群推送（可跳过） |
 | review_notify_node | `src/graphs/nodes/review_notify_node.py` | task | 审核通知 |
@@ -85,5 +85,7 @@ http://localhost:8080/
 - `GET/POST/DELETE /api/news-sources` - 资讯源管理
 - `GET/POST /api/users` - 用户管理
 - `POST /api/papers/upload` - 论文上传
-- `GET /api/papers/tasks` - 论文任务列表
+- `GET /api/papers/tasks` - 论文任务分页查询（按角色隔离，管理员支持用户/日期/状态筛选）
+- `GET /api/papers/tasks/{id}/report` - 在线预览或下载论文精析PDF
+- `DELETE /api/papers/tasks/{id}` - 删除终态论文任务及关联文件
 - `GET /files/{type}/{filename}` - 文件下载（需登录）

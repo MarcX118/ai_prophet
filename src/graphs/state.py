@@ -29,7 +29,7 @@ class GlobalState(BaseModel):
     translated_news: List[dict] = Field(default=[], description="翻译后的资讯列表（中文标题+摘要）")
     audit_results: List[dict] = Field(default=[], description="审核结果列表")
     audit_status: str = Field(default="", description="审核分类结果：通过/存疑/有害")
-    daily_report_url: str = Field(default="", description="每日早报Word文档下载URL")
+    daily_report_url: str = Field(default="", description="每日早报PDF文档下载URL")
 
     # 待发池（从DB读取）
     news_pool: List[dict] = Field(default=[], description="待发池：已通过审核的资讯列表")

@@ -43,7 +43,7 @@ def _upload_file_to_wechat(webhook_url: str, file_path: str) -> str:
     if not key:
         raise ValueError("企微机器人 Webhook 中缺少 key 参数")
     if not file_path or not os.path.isfile(file_path):
-        raise FileNotFoundError(f"早报 Word 文件不存在: {file_path or '(空路径)'}")
+        raise FileNotFoundError(f"报告 PDF 文件不存在: {file_path or '(空路径)'}")
 
     upload_url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/upload_media"
     filename = os.path.basename(file_path)
@@ -55,7 +55,7 @@ def _upload_file_to_wechat(webhook_url: str, file_path: str) -> str:
                 "media": (
                     filename,
                     report_file,
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/pdf",
                 )
             },
             timeout=30,
@@ -88,10 +88,10 @@ def _build_paper_report_card(paper_report_url: str, paper_analysis: str) -> str:
     lines.append("")
     full_url = _absolute_url(paper_report_url)
     if full_url.startswith("http"):
-        lines.append(f"📥 [**点击下载完整报告 (Word)**]({full_url})")
+        lines.append(f"📥 [**点击下载完整报告 (PDF)**]({full_url})")
         lines.append("_（下载需登录系统账号）_")
     else:
-        lines.append("📥 完整报告 (Word)：请登录系统 →「论文精析」页面下载")
+        lines.append("📥 完整报告 (PDF)：请登录系统 →「论文精析」页面下载")
     lines.append("")
     lines.append(f"_{_get_current_time()} · 由AI先知智能体自动生成_")
 
@@ -165,7 +165,7 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
 
     push_messages: list[dict[str, Any]] = []
 
-    # 每日早报仅发送一条企微原生 Word 文件消息；增量采集不推早报。
+    # 每日早报仅发送一条企微原生 PDF 文件消息；增量采集不推早报。
     is_incremental: bool = state.trigger_source == "incremental"
     if state.daily_report_url and webhook_url and not is_incremental:
         filtered_news: List[Dict[str, Any]] = state.filtered_news

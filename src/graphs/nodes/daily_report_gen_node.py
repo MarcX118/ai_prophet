@@ -1,4 +1,4 @@
-"""每日早报生成节点：从本轮采集结果中生成 TOP 10 快速扫读 Word。"""
+"""每日早报生成节点：从本轮采集结果中生成 TOP 10 快速扫读 PDF。"""
 import datetime
 import logging
 import os
@@ -146,7 +146,7 @@ def daily_report_gen_node(
 ) -> DailyReportGenOutput:
     """
     title: 早报生成
-    desc: 从本轮采集且审核通过的资讯中选取最重要的前十条，生成快速扫读 Word 早报
+    desc: 从本轮采集且审核通过的资讯中选取最重要的前十条，生成快速扫读 PDF 早报
     integrations: 本地文件存储, SQLite数据库
     """
     is_daily_report = getattr(state, "workflow_mode", "daily_news") != "hourly_collect"
@@ -158,10 +158,10 @@ def daily_report_gen_node(
 
     now = datetime.datetime.now()
     try:
-        from doc_gen import generate_daily_report_docx
+        from doc_gen import generate_daily_report_pdf
         from storage import save_file_to_local
 
-        local_path = generate_daily_report_docx(report_items, now)
+        local_path = generate_daily_report_pdf(report_items, now)
         save_file_to_local(local_path, "reports")
         report_url = f"/files/reports/{os.path.basename(local_path)}"
         _mark_report_items_pushed(report_items)

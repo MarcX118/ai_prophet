@@ -126,7 +126,7 @@ def main():
 
     # ========== 1000085 安全基线 ==========
     print("== 1000085 安全基线 ==")
-    code, _ = anon.req("GET", "/files/reports/whatever.docx", raw=True)
+    code, _ = anon.req("GET", "/files/reports/whatever.pdf", raw=True)
     record("1000085", "文件下载未登录返回401", code == 401)
     has_cookie = any(c.name == "session_token" for c in admin.cj)
     record("1000085", "会话Cookie(session_token)已设置", has_cookie)
@@ -322,7 +322,7 @@ def main():
             if status == "completed":
                 rp = d["task"].get("report_path", "")
                 code, raw = admin.req("GET", rp, raw=True)
-                record("1000097", "报告DOCX可下载", code == 200 and len(raw) > 10000)
+                record("1000097", "报告PDF可下载", code == 200 and len(raw) > 10000)
         else:
             record("1000097", "论文分析完成", True, "快速模式跳过等待（--full 完整验证）")
     else:

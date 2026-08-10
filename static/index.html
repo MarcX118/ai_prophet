@@ -22,7 +22,10 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { overflow-x: hidden; }
   body {
-    background: var(--bg-primary);
+    background:
+      radial-gradient(circle at 88% 8%, rgba(37, 99, 235, .12), transparent 31rem),
+      radial-gradient(circle at 22% 92%, rgba(8, 145, 178, .08), transparent 28rem),
+      var(--bg-primary);
     color: var(--text-primary);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     min-height: 100vh;
@@ -31,12 +34,15 @@
   /* 侧边栏 */
   .sidebar {
     width: 240px;
-    background: var(--bg-secondary);
+    background: rgba(22, 32, 51, .94);
+    backdrop-filter: blur(18px);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     position: fixed;
     height: 100vh;
+    z-index: 20;
+    box-shadow: 12px 0 32px rgba(2, 6, 23, .18);
   }
   .sidebar-header {
     min-height: 76px;
@@ -59,19 +65,23 @@
   .brand-subtitle { margin-top: 3px; color: var(--text-muted); font-size: 10px; letter-spacing: .12em; white-space: nowrap; }
   .menu { flex: 1; padding: 12px 0; overflow-y: auto; }
   .menu-item {
-    padding: 12px 20px;
+    min-height: 46px;
+    margin: 3px 10px;
+    padding: 11px 13px;
     cursor: pointer;
     color: var(--text-secondary);
     font-size: 14px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     transition: all 0.2s;
-    border-left: 3px solid transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
   }
-  #menu-dashboard { gap: 0; }
+  .menu-item .icon { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; }
+  .menu-item .icon svg { width: 20px; height: 20px; stroke: currentColor; }
   .menu-item:hover { background: rgba(56, 189, 248, 0.08); color: var(--text-primary); }
-  .menu-item.active { background: rgba(56, 189, 248, 0.12); color: var(--accent); border-left-color: var(--accent); }
+  .menu-item.active { background: linear-gradient(90deg, rgba(56,189,248,.14), rgba(99,102,241,.08)); color: #7dd3fc; border-color: rgba(56,189,248,.16); box-shadow: inset 3px 0 #38bdf8; }
   .sidebar-footer {
     padding: 16px 20px;
     border-top: 1px solid var(--border);
@@ -88,9 +98,12 @@
   }
   .logout-btn:hover { background: rgba(239,68,68,0.2); }
   /* 主内容区 */
-  .main { flex: 1; margin-left: 240px; padding: 24px; min-width: 0; }
-  .page { display: none; }
-  .page-title { font-size: 22px; font-weight: 700; margin-bottom: 20px; color: var(--text-primary); }
+  .main { flex: 1; margin-left: 240px; padding: 28px; min-width: 0; }
+  .page { display: none; max-width: 1440px; margin: 0 auto; }
+  .page-title { display: flex; align-items: center; gap: 11px; font-size: 23px; font-weight: 700; margin-bottom: 22px; color: var(--text-primary); letter-spacing: -.02em; }
+  .page-title-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: #7dd3fc; background: linear-gradient(145deg, rgba(56,189,248,.16), rgba(99,102,241,.16)); border: 1px solid rgba(125,211,252,.16); }
+  .page-title-icon svg { width: 19px; height: 19px; stroke: currentColor; }
+  .page-title-icon svg, .stat-icon svg, .upload-label svg, .security-submit svg, .paper-filters svg, .task-actions svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   /* 统计卡片 */
   .stats-grid {
     display: grid;
@@ -99,12 +112,20 @@
     margin-bottom: 24px;
   }
   .stat-card {
+    position: relative;
+    overflow: hidden;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 20px;
+    transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
   }
-  .stat-label { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+  .stat-card::after { content: ""; position: absolute; inset: auto -30px -50px auto; width: 110px; height: 110px; border-radius: 50%; background: var(--stat-glow, rgba(56,189,248,.09)); filter: blur(2px); }
+  .stat-card:hover { transform: translateY(-2px); border-color: rgba(125,211,252,.25); box-shadow: 0 14px 34px rgba(2,6,23,.22); }
+  .stat-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .stat-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: var(--stat-color, #7dd3fc); background: var(--stat-bg, rgba(56,189,248,.12)); }
+  .stat-icon svg { width: 17px; height: 17px; stroke: currentColor; }
+  .stat-label { font-size: 13px; color: var(--text-secondary); }
   .stat-value { font-size: 28px; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
   /* 通用卡片 */
   .card {
@@ -117,18 +138,30 @@
   .card-title { font-size: 15px; font-weight: 600; margin-bottom: 16px; }
 /* 表单 */
   .form-row { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-  .form-row input, .form-row select {
+  .form-row input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .form-row select, .form-control {
     flex: 1 1 120px; min-width: 0; padding: 10px 14px; border-radius: 8px; font-size: 14px;
-    background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border); color: var(--text-primary);
+    background: rgba(15, 23, 42, 0.68); border: 1px solid var(--border); color: var(--text-primary); outline: none; font-family: inherit; color-scheme: dark;
+    transition: border-color .2s, box-shadow .2s, background .2s;
   }
-  .form-row input:focus, .form-row select:focus { border-color: var(--accent); }
+  .form-row input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus, .form-row select:focus, .form-control:focus { border-color: var(--accent); background: rgba(15,23,42,.9); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+  .form-row input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; accent-color: var(--accent); }
+  .form-row input[type="file"] { flex: 1 1 220px; min-width: 0; color: var(--text-secondary); font: inherit; font-size: 13px; }
+  .form-row input[type="file"]::file-selector-button { margin-right: 10px; padding: 8px 12px; border: 1px solid rgba(148,163,184,.14); border-radius: 8px; color: var(--text-primary); background: rgba(148,163,184,.12); cursor: pointer; font: inherit; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  .btn-primary, .btn-approve, .btn-reject, .btn-view, .btn-del {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 36px; padding: 8px 14px; border-radius: 8px; border: 1px solid transparent;
+    cursor: pointer; font-size: 13px; font-weight: 500; font-family: inherit; text-decoration: none;
+    transition: transform .18s, box-shadow .18s, background .18s, border-color .18s, opacity .18s;
+  }
   .btn-primary {
     padding: 10px 20px; border-radius: 8px; border: none; cursor: pointer; font-size: 14px; font-weight: 500;
     background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font-family: inherit;
     transition: all 0.2s;
   }
   .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(56,189,248,0.3); }
-  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .btn-primary:disabled, .btn-approve:disabled, .btn-reject:disabled, .btn-view:disabled, .btn-del:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
+  .btn-primary:focus-visible, .btn-approve:focus-visible, .btn-reject:focus-visible, .btn-view:focus-visible, .btn-del:focus-visible { outline: 3px solid rgba(56,189,248,.2); outline-offset: 2px; }
   /* 管理员快捷操作 */
   .admin-action-grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .admin-action-btn {
@@ -163,14 +196,12 @@
   .time { font-size: 12px; color: var(--text-muted); }
   .summary, .news-summary { font-size: 13px; color: var(--text-secondary); margin: 8px 0; line-height: 1.6; }
   .review-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  .review-actions button, .review-actions a {
-    padding: 6px 14px; border-radius: 6px; border: none; cursor: pointer; font-size: 12px;
-    text-decoration: none; display: inline-block;
-  }
-  .btn-approve { background: rgba(34,197,94,0.15); color: #4ade80; }
-  .btn-reject { background: rgba(239,68,68,0.15); color: #f87171; }
-  .btn-view { background: rgba(148,163,184,0.15); color: var(--text-secondary); border: none; border-radius: 6px; padding: 7px 12px; cursor: pointer; text-decoration: none; font-family: inherit; }
-  .btn-del { background: rgba(239,68,68,0.15); color: #f87171; padding: 4px 10px; border-radius: 4px; border: none; cursor: pointer; font-size: 12px; }
+  .btn-approve { background: rgba(34,197,94,0.13); border-color: rgba(74,222,128,.15); color: #4ade80; }
+  .btn-reject, .btn-del { background: rgba(239,68,68,0.12); border-color: rgba(248,113,113,.14); color: #f87171; }
+  .btn-view { background: rgba(148,163,184,0.11); border-color: rgba(148,163,184,.12); color: var(--text-secondary); }
+  .btn-approve:hover { background: rgba(34,197,94,.22); transform: translateY(-1px); }
+  .btn-reject:hover, .btn-del:hover { background: rgba(239,68,68,.21); transform: translateY(-1px); }
+  .btn-view:hover { background: rgba(148,163,184,.19); color: var(--text-primary); transform: translateY(-1px); }
   .review-comment input {
     width: 100%; margin-top: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px;
     background: rgba(15,23,42,0.6); border: 1px solid var(--border); color: var(--text-primary); outline: none; font-family: inherit;
@@ -186,7 +217,7 @@
   .source-type { font-size: 12px; color: var(--accent2); background: rgba(99,102,241,0.1); padding: 2px 8px; border-radius: 4px; margin-left: 8px; }
   .source-url { font-size: 12px; color: var(--text-muted); margin-top: 4px; word-break: break-all; overflow-wrap: anywhere; max-width: 100%; }
   .source-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .source-actions button { padding: 4px 10px; border-radius: 4px; border: none; cursor: pointer; font-size: 12px; }
+  .source-actions button { font-size: 12px; }
   .source-editor { border-color: rgba(56,189,248,.35); box-shadow: 0 14px 36px rgba(2,132,199,.1); }
   .source-editor.hidden { display: none; }
   .editor-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
@@ -207,6 +238,8 @@
     padding: 6px 10px; border-radius: 6px; font-size: 12px;
     background: rgba(15,23,42,0.6); border: 1px solid var(--border); color: var(--text-primary); outline: none; font-family: inherit;
   }
+  .role-locked { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid rgba(248,113,113,.2); border-radius: 6px; color: #fca5a5; background: rgba(239,68,68,.07); font-size: 12px; cursor: not-allowed; }
+  .role-locked svg { width: 14px; height: 14px; stroke: currentColor; }
   /* 早报 */
   .date-select { margin-bottom: 16px; }
   .date-select select {
@@ -215,15 +248,25 @@
   }
   /* 论文精析 */
   .paper-upload {
-    border: 2px dashed var(--border);
-    border-radius: 12px;
-    padding: 32px;
+    position: relative; overflow: hidden;
+    border: 1px dashed rgba(125,211,252,.28);
+    border-radius: 16px;
+    padding: 34px 28px;
     text-align: center;
     margin-bottom: 20px;
+    background: linear-gradient(145deg, rgba(14,165,233,.055), rgba(99,102,241,.045));
+    transition: border-color .2s, background .2s;
   }
+  .date-select select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+  .paper-upload:hover { border-color: rgba(125,211,252,.48); background: linear-gradient(145deg, rgba(14,165,233,.085), rgba(99,102,241,.07)); }
+  .upload-hero-icon { width: 58px; height: 58px; margin: 0 auto 14px; display: grid; place-items: center; border-radius: 17px; color: #7dd3fc; background: linear-gradient(145deg, rgba(56,189,248,.17), rgba(99,102,241,.19)); box-shadow: 0 12px 30px rgba(37,99,235,.13); }
+  .upload-hero-icon svg { width: 29px; height: 29px; stroke: currentColor; }
+  .upload-title { font-size: 16px; font-weight: 650; margin-bottom: 5px; }
+  .upload-description { max-width: 480px; margin: 0 auto 18px; color: var(--text-secondary); font-size: 13px; line-height: 1.65; }
+  .upload-form { max-width: 520px; margin: 0 auto; }
   .paper-upload input[type="file"] { display: none; }
   .upload-label {
-    display: inline-block;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     padding: 12px 24px;
     background: linear-gradient(135deg, var(--accent), var(--accent2));
     color: #fff;
@@ -235,10 +278,13 @@
   .upload-label:hover { box-shadow: 0 4px 12px rgba(56,189,248,0.3); }
   .upload-hint { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
   #paper-title {
-    width: 100%; max-width: 400px; margin-bottom: 12px;
+    width: 100%; max-width: 520px; margin-bottom: 12px;
     padding: 10px 14px; border-radius: 8px; font-size: 14px;
     background: rgba(15,23,42,0.6); border: 1px solid var(--border); color: var(--text-primary); outline: none; font-family: inherit;
   }
+  #paper-title:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+  .upload-actions { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .upload-actions .upload-label { margin-bottom: 0; }
   /* 进度条 */
   .progress-bar {
     height: 8px; background: rgba(148,163,184,0.1); border-radius: 4px; overflow: hidden; margin: 10px 0 6px;
@@ -251,20 +297,23 @@
   .task-header { display: flex; justify-content: space-between; align-items: center; }
   .task-status { font-size: 12px; padding: 2px 10px; border-radius: 10px; }
   .status-pending { color: #94a3b8; background: rgba(148,163,184,0.1); }
+  .status-pending_review { color: #fbbf24; background: rgba(245,158,11,0.1); }
   .status-parsing, .status-analyzing, .status-generating { color: #fbbf24; background: rgba(245,158,11,0.1); }
   .status-completed { color: #4ade80; background: rgba(34,197,94,0.1); }
   .status-failed { color: #f87171; background: rgba(239,68,68,0.1); }
   .task-filename { font-size: 12px; color: var(--text-muted); margin: 6px 0; }
+  .task-owner { display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 8px; border-radius: 999px; color: #a5b4fc; background: rgba(99,102,241,.11); font-size: 11px; font-weight: 500; }
   .task-result { margin-top: 12px; padding: 12px; background: rgba(15,23,42,0.6); border-radius: 8px; max-height: 300px; overflow-y: auto; }
   .task-result pre { font-size: 12px; color: var(--text-secondary); line-height: 1.7; white-space: pre-wrap; word-wrap: break-word; font-family: inherit; }
   .btn-download {
-    display: inline-block; margin-top: 10px; padding: 8px 16px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; margin-top: 10px; min-height: 36px; padding: 8px 16px; border-radius: 8px;
     background: rgba(56,189,248,0.15); color: var(--accent); text-decoration: none; font-size: 13px;
   }
   .btn-download:hover { background: rgba(56,189,248,0.25); }
   .task-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .task-actions .btn-download { margin-top: 0; }
   .btn-preview {
-    display: inline-block; padding: 8px 16px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 8px 16px; border-radius: 8px;
     background: rgba(148,163,184,0.12); color: var(--text-secondary); text-decoration: none; font-size: 13px;
   }
   .btn-preview:hover { background: rgba(148,163,184,0.22); }
@@ -272,6 +321,49 @@
   .task-time { font-size: 11px; color: var(--text-muted); margin-top: 8px; }
   .paper-task.done { border-color: rgba(34,197,94,0.3); }
   .paper-task.failed { border-color: rgba(239,68,68,0.3); }
+  .paper-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .paper-result-count { margin-bottom: 16px; color: var(--text-muted); font-size: 12px; }
+  .paper-filters { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 11px; background: rgba(15,23,42,.28); }
+  .paper-filters .form-control { flex: 1 1 145px; max-width: 210px; }
+  .paper-date-field { position: relative; flex: 1 1 205px; max-width: 225px; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 10px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: rgba(15,23,42,.72); transition: border-color .2s, box-shadow .2s, background .2s; }
+  .paper-date-field:focus-within { border-color: var(--accent); background: rgba(15,23,42,.9); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+  .paper-date-field label { flex: 0 0 auto; color: #94a3b8; font-size: 12px; white-space: nowrap; }
+  .paper-date-display { flex: 1 1 auto; min-width: 82px; color: #64748b; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .paper-date-display.has-value { color: #cbd5e1; }
+  .paper-date-icon { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: #7dd3fc; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .82; }
+  .paper-filters .paper-date-input { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; color-scheme: dark; }
+  .paper-filters .paper-date-input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+  .paper-filters select { flex-basis: 145px; }
+  .paper-admin-filter { display: none; }
+  .filter-separator { color: var(--text-muted); font-size: 12px; }
+  .paper-pagination { min-height: 36px; display: flex; justify-content: flex-end; align-items: center; gap: 9px; margin-top: 14px; }
+  .pagination-copy { color: var(--text-muted); font-size: 12px; margin-right: 3px; }
+  .paper-pagination button { min-width: 38px; }
+  /* 账户安全 */
+  .security-card { max-width: 620px; padding: 0; overflow: hidden; }
+  .security-header { display: flex; gap: 14px; align-items: center; padding: 22px 24px; border-bottom: 1px solid var(--border); background: linear-gradient(100deg, rgba(56,189,248,.075), rgba(99,102,241,.055)); }
+  .security-icon { width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; color: #7dd3fc; border-radius: 13px; background: rgba(56,189,248,.12); border: 1px solid rgba(125,211,252,.14); }
+  .security-icon svg { width: 23px; height: 23px; stroke: currentColor; }
+  .security-header h2 { font-size: 16px; margin-bottom: 4px; }
+  .security-header p { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+  .security-form { padding: 22px 24px 24px; }
+  .field-group { margin-bottom: 16px; }
+  .field-group label { display: block; color: #cbd5e1; font-size: 13px; font-weight: 500; margin-bottom: 7px; }
+  .password-wrap { position: relative; }
+  .password-wrap input { width: 100%; padding-right: 46px; }
+  .password-wrap input::-ms-reveal,
+  .password-wrap input::-ms-clear { display: none; }
+  .password-wrap input.input-error { border-color: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.1); }
+  .password-toggle { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; color: var(--text-muted); background: transparent; cursor: pointer; }
+  .password-toggle:hover { color: var(--text-primary); background: rgba(148,163,184,.1); }
+  .password-toggle svg { width: 17px; height: 17px; stroke: currentColor; }
+  .password-feedback { min-height: 18px; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
+  .password-feedback.valid { color: #4ade80; }
+  .password-feedback.invalid { color: #f87171; }
+  .security-note { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; margin: 4px 0 18px; border-radius: 9px; color: var(--text-secondary); font-size: 12px; line-height: 1.55; background: rgba(245,158,11,.07); border: 1px solid rgba(245,158,11,.12); }
+  .security-note svg { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 1px; stroke: #fbbf24; }
+  .security-submit { min-width: 148px; }
+  .security-actions { display: flex; justify-content: flex-end; }
   /* 其他 */
   .loading { text-align: center; padding: 40px; color: var(--text-secondary); }
   .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid rgba(148,163,184,0.3); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 8px; }
@@ -282,7 +374,8 @@
   .toast {
     position: fixed; top: 24px; right: 24px; padding: 12px 20px; border-radius: 8px;
     font-size: 14px; z-index: 9999; opacity: 0; transform: translateY(-20px); transition: all 0.3s;
-    background: var(--bg-card); border: 1px solid var(--border); color: var(--text-primary);
+    max-width: min(420px, calc(100vw - 32px));
+    background: rgba(30,41,59,.96); border: 1px solid var(--border); color: var(--text-primary); box-shadow: 0 16px 38px rgba(2,6,23,.3); backdrop-filter: blur(14px);
   }
   .toast.show { opacity: 1; transform: translateY(0); }
   .toast.success { border-color: rgba(34,197,94,0.3); color: #4ade80; }
@@ -294,10 +387,44 @@
     .brand-mark { width: 40px; height: 40px; flex-basis: 40px; }
     .main { margin-left: 60px; padding: 16px; min-width: 0; }
     .admin-action-grid { grid-template-columns: 1fr; }
+    .menu-item { margin: 3px 7px; padding: 11px; justify-content: center; }
+    .menu-item .icon { width: 22px; flex-basis: 22px; }
+    .sidebar-footer { padding: 12px; display: flex; justify-content: center; }
+    .user-info { margin: 0; }
+    .avatar { width: 34px; height: 34px; }
+    .page-title { font-size: 20px; }
+    .security-header, .security-form { padding-left: 18px; padding-right: 18px; }
+    .security-actions .btn-primary { width: 100%; }
+    .paper-upload { padding: 26px 16px; }
+    .paper-filters .form-control { max-width: none; flex-basis: calc(50% - 8px); }
+    .paper-filters .paper-date-field { max-width: none; flex: 1 1 calc(50% - 8px); }
+    .paper-filters .btn-primary, .paper-filters .btn-view { flex: 1 1 100px; }
+    .filter-separator { display: none; }
+    .paper-pagination { justify-content: center; flex-wrap: wrap; }
+    .review-header, .news-header, .task-header { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+    .toast { top: 16px; right: 16px; }
   }
 </style>
 </head>
 <body>
+
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-dashboard" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-paper" viewBox="0 0 24 24" fill="none"><path d="M7 3h7l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-news" viewBox="0 0 24 24" fill="none"><path d="M5 4h14v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 8h7M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-review" viewBox="0 0 24 24" fill="none"><path d="M9 11l2 2 4-5"/><path d="M12 3 5 6v5c0 4.8 2.8 8 7 10 4.2-2 7-5.2 7-10V6l-7-3Z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+  <symbol id="i-signal" viewBox="0 0 24 24" fill="none"><path d="M5 19v-3M10 19v-7M15 19V8M20 19V4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none"><path d="M16 20v-1.5a4.5 4.5 0 0 0-4.5-4.5h-3A4.5 4.5 0 0 0 4 18.5V20M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 10a3 3 0 0 0 0-6M17 14c2.2 0 4 1.8 4 4v2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M15 8l3 3M17 6l2 2"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none"><path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
+</svg>
 
 <aside class="sidebar">
   <div class="sidebar-header">
@@ -314,28 +441,28 @@
   </div>
   <nav class="menu">
     <div class="menu-item" id="menu-dashboard" onclick="navigateTo('dashboard')" style="display:none">
-      <span class="icon">📊</span><span>数据看板</span>
+      <span class="icon"><svg><use href="#i-dashboard"/></svg></span><span>数据看板</span>
     </div>
     <div class="menu-item" id="menu-paper" onclick="navigateTo('paper')">
-      <span class="icon">📄</span><span>论文精析</span>
+      <span class="icon"><svg><use href="#i-paper"/></svg></span><span>论文精析</span>
     </div>
     <div class="menu-item" id="menu-reports" onclick="navigateTo('reports')">
-      <span class="icon">📰</span><span>历史早报</span>
+      <span class="icon"><svg><use href="#i-news"/></svg></span><span>历史早报</span>
     </div>
     <div class="menu-item" id="menu-review" onclick="navigateTo('review')" style="display:none">
-      <span class="icon">✅</span><span>人工审核</span>
+      <span class="icon"><svg><use href="#i-review"/></svg></span><span>人工审核</span>
     </div>
     <div class="menu-item" id="menu-words" onclick="navigateTo('words')" style="display:none">
-      <span class="icon">🔒</span><span>敏感词库</span>
+      <span class="icon"><svg><use href="#i-lock"/></svg></span><span>敏感词库</span>
     </div>
     <div class="menu-item" id="menu-sources" onclick="navigateTo('sources')" style="display:none">
-      <span class="icon">📡</span><span>资讯源配置</span>
+      <span class="icon"><svg><use href="#i-signal"/></svg></span><span>资讯源配置</span>
     </div>
     <div class="menu-item" id="menu-users" onclick="navigateTo('users')" style="display:none">
-      <span class="icon">👥</span><span>用户管理</span>
+      <span class="icon"><svg><use href="#i-users"/></svg></span><span>用户管理</span>
     </div>
     <div class="menu-item" id="menu-profile" onclick="navigateTo('profile')">
-      <span class="icon">🔑</span><span>修改密码</span>
+      <span class="icon"><svg><use href="#i-key"/></svg></span><span>修改密码</span>
     </div>
   </nav>
   <div class="sidebar-footer">
@@ -354,26 +481,26 @@
 
   <!-- 数据看板 -->
   <div class="page" id="page-dashboard">
-    <h1 class="page-title">📊 数据看板</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-dashboard"/></svg></span>数据看板</h1>
     <div class="stats-grid">
       <div class="stat-card">
-        <div class="stat-label">资讯总量</div>
+        <div class="stat-top"><div class="stat-label">资讯总量</div><span class="stat-icon"><svg><use href="#i-news"/></svg></span></div>
         <div class="stat-value" id="stat-total-news">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">今日新增</div>
+      <div class="stat-card" style="--stat-color:#4ade80;--stat-bg:rgba(34,197,94,.12);--stat-glow:rgba(34,197,94,.09)">
+        <div class="stat-top"><div class="stat-label">今日新增</div><span class="stat-icon"><svg><use href="#i-upload"/></svg></span></div>
         <div class="stat-value" id="stat-today-news">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">待审核</div>
+      <div class="stat-card" style="--stat-color:#fbbf24;--stat-bg:rgba(245,158,11,.12);--stat-glow:rgba(245,158,11,.09)">
+        <div class="stat-top"><div class="stat-label">待审核</div><span class="stat-icon"><svg><use href="#i-review"/></svg></span></div>
         <div class="stat-value" id="stat-pending">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">注册用户</div>
+      <div class="stat-card" style="--stat-color:#c4b5fd;--stat-bg:rgba(139,92,246,.12);--stat-glow:rgba(139,92,246,.09)">
+        <div class="stat-top"><div class="stat-label">注册用户</div><span class="stat-icon"><svg><use href="#i-users"/></svg></span></div>
         <div class="stat-value" id="stat-users">-</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">资讯源</div>
+      <div class="stat-card" style="--stat-color:#67e8f9;--stat-bg:rgba(6,182,212,.12);--stat-glow:rgba(6,182,212,.09)">
+        <div class="stat-top"><div class="stat-label">资讯源</div><span class="stat-icon"><svg><use href="#i-signal"/></svg></span></div>
         <div class="stat-value" id="stat-sources">-</div>
       </div>
     </div>
@@ -402,32 +529,70 @@
 
   <!-- 论文精析 -->
   <div class="page" id="page-paper">
-    <h1 class="page-title">📄 论文精析</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-paper"/></svg></span>论文精析</h1>
     <div class="card">
       <div class="card-title">上传论文进行AI深度分析</div>
       <div class="paper-upload">
-        <input type="text" id="paper-title" placeholder="论文标题（可选，默认用文件名）">
-        <br>
-        <label class="upload-label">
-          选择PDF文件
-          <input type="file" id="paper-file" accept=".pdf">
-        </label>
-        <div class="upload-hint" id="file-hint">支持PDF格式，最大50MB</div>
-        <br>
-        <button class="btn-primary" id="btn-submit-paper" onclick="submitPaper()">提交分析</button>
+        <div class="upload-hero-icon"><svg><use href="#i-upload"/></svg></div>
+        <div class="upload-title">上传需要精析的论文</div>
+        <p class="upload-description">系统将提取论文结构、核心方法与实验结论，并生成排版优化的 PDF 精析报告。</p>
+        <div class="upload-form">
+          <input type="text" id="paper-title" placeholder="论文标题（可选，默认使用文件名）" aria-label="论文标题">
+          <div class="upload-actions">
+            <label class="upload-label">
+              <svg width="17" height="17"><use href="#i-paper"/></svg>选择 PDF 文件
+              <input type="file" id="paper-file" accept=".pdf">
+            </label>
+            <button class="btn-primary" id="btn-submit-paper" onclick="submitPaper()">提交分析</button>
+          </div>
+          <div class="upload-hint" id="file-hint">仅支持 PDF，文件最大 50MB</div>
+        </div>
       </div>
     </div>
     <div class="card">
-      <div class="card-title">我的分析任务</div>
+      <div class="paper-list-heading">
+        <div class="card-title" id="paper-list-title">我的分析任务</div>
+        <span class="paper-result-count" id="paper-result-count"></span>
+      </div>
+      <div class="paper-filters">
+        <input class="form-control paper-admin-filter" type="text" id="paper-filter-username" placeholder="用户名" aria-label="按用户名查询">
+        <input class="form-control" type="text" id="paper-filter-title" placeholder="论文标题" aria-label="按论文标题查询">
+        <div class="paper-date-field">
+          <label for="paper-filter-date-from">开始日期</label>
+          <span class="paper-date-display" id="paper-date-from-display">请选择</span>
+          <svg class="paper-date-icon"><use href="#i-calendar"/></svg>
+          <input class="paper-date-input" type="date" id="paper-filter-date-from" aria-label="开始日期" onchange="updatePaperDateDisplay(this, 'paper-date-from-display')">
+        </div>
+        <span class="filter-separator">至</span>
+        <div class="paper-date-field">
+          <label for="paper-filter-date-to">结束日期</label>
+          <span class="paper-date-display" id="paper-date-to-display">请选择</span>
+          <svg class="paper-date-icon"><use href="#i-calendar"/></svg>
+          <input class="paper-date-input" type="date" id="paper-filter-date-to" aria-label="结束日期" onchange="updatePaperDateDisplay(this, 'paper-date-to-display')">
+        </div>
+        <select class="form-control" id="paper-filter-status" aria-label="任务状态">
+          <option value="">全部状态</option>
+          <option value="pending_review">待人工审核</option>
+          <option value="pending">等待中</option>
+          <option value="parsing">解析中</option>
+          <option value="analyzing">AI分析中</option>
+          <option value="generating">生成报告中</option>
+          <option value="completed">已完成</option>
+          <option value="failed">失败</option>
+        </select>
+        <button class="btn-primary" onclick="applyPaperFilters()"><svg width="16" height="16"><use href="#i-search"/></svg>查询</button>
+        <button class="btn-view" onclick="resetPaperFilters()">重置</button>
+      </div>
       <div id="paper-tasks">
         <div class="loading"><div class="spinner"></div>加载中...</div>
       </div>
+      <div class="paper-pagination" id="paper-pagination"></div>
     </div>
   </div>
 
   <!-- 历史早报 -->
   <div class="page" id="page-reports">
-    <h1 class="page-title">📰 历史早报</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-news"/></svg></span>历史早报</h1>
     <div class="date-select">
       <select id="report-date" onchange="loadReportsByDate(this.value)">
         <option value="">加载中...</option>
@@ -440,7 +605,7 @@
 
   <!-- 人工审核 -->
   <div class="page" id="page-review">
-    <h1 class="page-title">✅ 人工审核</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-review"/></svg></span>人工审核</h1>
     <div class="card">
       <div class="card-title">待审核资讯</div>
       <div id="review-list">
@@ -455,7 +620,7 @@
           <option value="approved">已通过</option>
           <option value="rejected">已驳回</option>
         </select>
-        <input type="text" id="history-keyword" placeholder="标题关键词" style="flex:1;min-width:120px" onkeydown="if(event.key==='Enter')loadReviewHistory()">
+        <input type="text" id="history-keyword" class="form-control" placeholder="标题关键词" style="flex:1;min-width:120px" onkeydown="if(event.key==='Enter')loadReviewHistory()">
         <button class="btn-primary" onclick="loadReviewHistory()">查询</button>
       </div>
       <div id="review-history-list"><div class="empty-state"><p>点击查询加载审核历史</p></div></div>
@@ -464,7 +629,7 @@
 
   <!-- 敏感词库 -->
   <div class="page" id="page-words">
-    <h1 class="page-title">🔒 敏感词库</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-lock"/></svg></span>敏感词库</h1>
     <div class="card">
       <div class="card-title">添加敏感词</div>
       <div class="form-row">
@@ -498,7 +663,7 @@
 
   <!-- 资讯源配置 -->
   <div class="page" id="page-sources">
-    <h1 class="page-title">📡 资讯源配置</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-signal"/></svg></span>资讯源配置</h1>
     <div class="card">
       <div class="card-title">📰 自动早报推送计划</div>
       <div class="form-row">
@@ -593,7 +758,7 @@
 
   <!-- 用户管理 -->
   <div class="page" id="page-users">
-    <h1 class="page-title">👥 用户管理</h1>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-users"/></svg></span>用户管理</h1>
     <div class="card">
       <div class="card-title">所有用户</div>
       <div id="users-list">
@@ -604,16 +769,42 @@
 
   <!-- 个人安全设置 -->
   <div class="page" id="page-profile">
-    <h1 class="page-title">🔑 修改密码</h1>
-    <div class="card" style="max-width:560px">
-      <div class="card-title">账户安全</div>
-      <div class="form-row" style="display:block">
-        <input type="password" id="current-password" placeholder="当前密码" autocomplete="current-password" style="width:100%;margin-bottom:12px">
-        <input type="password" id="new-password" placeholder="新密码（至少8位）" autocomplete="new-password" style="width:100%;margin-bottom:12px">
-        <input type="password" id="confirm-password" placeholder="再次输入新密码" autocomplete="new-password" style="width:100%;margin-bottom:12px">
-        <button class="btn-approve" onclick="changePassword()">确认修改</button>
+    <h1 class="page-title"><span class="page-title-icon"><svg><use href="#i-key"/></svg></span>修改密码</h1>
+    <div class="card security-card">
+      <div class="security-header">
+        <div class="security-icon"><svg><use href="#i-lock"/></svg></div>
+        <div><h2>账户安全</h2><p>定期更新密码有助于保护账号和情报数据安全。</p></div>
       </div>
-      <p style="margin-top:14px;color:var(--text-secondary);font-size:13px">修改成功后，所有已登录设备都需要重新登录。</p>
+      <div class="security-form">
+        <div class="field-group">
+          <label for="current-password">当前密码</label>
+          <div class="password-wrap">
+            <input class="form-control" type="password" id="current-password" placeholder="请输入当前密码" autocomplete="current-password" aria-describedby="current-password-feedback" oninput="clearCurrentPasswordFeedback()" onkeydown="if(event.key==='Enter')changePassword()">
+            <button type="button" class="password-toggle" onclick="togglePasswordVisibility('current-password', this)" aria-label="显示当前密码"><svg><use href="#i-eye"/></svg></button>
+          </div>
+          <div class="password-feedback" id="current-password-feedback" role="alert" aria-live="polite"></div>
+        </div>
+        <div class="field-group">
+          <label for="new-password">新密码</label>
+          <div class="password-wrap">
+            <input class="form-control" type="password" id="new-password" placeholder="至少 8 位字符" autocomplete="new-password" oninput="updatePasswordFeedback()" onkeydown="if(event.key==='Enter')changePassword()">
+            <button type="button" class="password-toggle" onclick="togglePasswordVisibility('new-password', this)" aria-label="显示新密码"><svg><use href="#i-eye"/></svg></button>
+          </div>
+          <div class="password-feedback" id="password-length-feedback">请使用至少 8 位字符</div>
+        </div>
+        <div class="field-group">
+          <label for="confirm-password">确认新密码</label>
+          <div class="password-wrap">
+            <input class="form-control" type="password" id="confirm-password" placeholder="请再次输入新密码" autocomplete="new-password" oninput="updatePasswordFeedback()" onkeydown="if(event.key==='Enter')changePassword()">
+            <button type="button" class="password-toggle" onclick="togglePasswordVisibility('confirm-password', this)" aria-label="显示确认密码"><svg><use href="#i-eye"/></svg></button>
+          </div>
+          <div class="password-feedback" id="password-match-feedback"></div>
+        </div>
+        <div class="security-note"><svg><use href="#i-info"/></svg><span>修改成功后，当前会话及其他已登录设备都需要重新登录。</span></div>
+        <div class="security-actions">
+          <button class="btn-primary security-submit" id="btn-change-password" onclick="changePassword()"><svg width="16" height="16"><use href="#i-key"/></svg><span>确认修改</span></button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -621,6 +812,6 @@
 
 <div id="toast" class="toast"></div>
 
-<script src="/app.js?v=20260803e"></script>
+<script src="/app.js?v=20260810h"></script>
 </body>
 </html>

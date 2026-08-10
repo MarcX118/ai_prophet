@@ -23,6 +23,7 @@ beautifulsoup4
 
 # ===== 文档生成 =====
 python-docx
+reportlab>=4.2,<5
 python-pptx
 docx2python
 pypdf

@@ -1,4 +1,4 @@
-"""论文报告生成节点 - 将分析结果生成Word文档"""
+"""论文报告生成节点 - 将分析结果生成排版规范的 PDF 文档。"""
 import os
 import datetime
 import logging
@@ -6,7 +6,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
 from graphs.state import PaperReportGenInput, PaperReportGenOutput
-from doc_gen import generate_docx_from_markdown
+from doc_gen import generate_pdf_from_markdown
 from storage import save_file_to_local
 
 logger = logging.getLogger(__name__)
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 def paper_report_gen_node(state: PaperReportGenInput, config: RunnableConfig, runtime: Runtime[Context]) -> PaperReportGenOutput:
     """
     title: 论文报告生成
-    desc: 将论文分析结果生成格式规范的Word文档，保存到本地文件存储并返回下载路径
+    desc: 将论文分析结果生成格式规范的PDF文档，保存到本地文件存储并返回下载路径
     integrations: 本地文件存储
     """
     analysis: str = state.paper_analysis
@@ -45,7 +45,7 @@ def paper_report_gen_node(state: PaperReportGenInput, config: RunnableConfig, ru
     try:
         timestamp: str = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         title: str = f"Paper_Analysis_{timestamp}"
-        local_path: str = generate_docx_from_markdown(markdown_content, title)
+        local_path: str = generate_pdf_from_markdown(markdown_content, title)
         
         url_path: str = save_file_to_local(local_path, "reports")
         report_url: str = f"/files/reports/{os.path.basename(local_path)}"

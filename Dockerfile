@@ -26,8 +26,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn \
     TZ=Asia/Shanghai
 
-# 设置时区（slim 镜像自带 tzdata 无需 apt）
-RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone || true
+# PDF 报告使用文泉驿正黑统一中文字体、DejaVu Sans 排版数学符号。
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends fonts-wqy-zenhei fonts-dejavu-core && \
+    rm -rf /var/lib/apt/lists/* && \
+    ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone || true
 
 # 先复制 requirements.txt 利用 Docker 缓存层
 COPY requirements.txt /app/requirements.txt

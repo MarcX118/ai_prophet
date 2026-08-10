@@ -63,7 +63,7 @@ def save_uploaded_file(file_content: bytes, original_filename: str, category: st
 def get_file_path(relative_url: str) -> Optional[str]:
     """
     根据URL路径获取本地文件路径
-    :param relative_url: 如 /files/reports/xxx.docx
+    :param relative_url: 如 /files/reports/xxx.pdf
     :return: 本地绝对路径
     """
     if not relative_url:

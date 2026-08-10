@@ -1395,9 +1395,9 @@ def get_available_dates() -> List[str]:
 
 
 def record_daily_report_pushed(report_url: str, news_count: int = 0) -> Optional[Dict[str, Any]]:
-    """记录一份已成功推送到企业微信的 Word 早报。"""
+    """记录一份已成功推送到企业微信的 PDF 早报。"""
     filename = os.path.basename(report_url.split("?", 1)[0])
-    if not filename or not filename.lower().endswith(".docx"):
+    if not filename or not filename.lower().endswith(".pdf"):
         logger.warning("忽略无效的早报地址: %s", report_url)
         return None
 
@@ -1528,22 +1528,52 @@ def create_paper_task(user_id: int, username: str, title: str, filename: str,
         return task_id
 
 
-def get_paper_tasks(user_id: Optional[int] = None, limit: int = 20) -> List[Dict[str, Any]]:
-    """获取论文任务列表"""
+def query_paper_tasks(
+    user_id: Optional[int] = None,
+    username: str = "",
+    title: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    status: str = "",
+    page: int = 1,
+    page_size: int = 20,
+) -> Dict[str, Any]:
+    """按权限范围和筛选条件分页查询论文任务。"""
+    conditions: List[str] = []
+    params: Dict[str, Any] = {
+        "limit": max(1, min(int(page_size), 100)),
+        "offset": (max(1, int(page)) - 1) * max(1, min(int(page_size), 100)),
+    }
+    if user_id is not None:
+        conditions.append("user_id = :user_id")
+        params["user_id"] = int(user_id)
+    if username.strip():
+        conditions.append("username LIKE :username")
+        params["username"] = f"%{username.strip()}%"
+    if title.strip():
+        conditions.append("title LIKE :title")
+        params["title"] = f"%{title.strip()}%"
+    if date_from:
+        conditions.append("date(created_at) >= :date_from")
+        params["date_from"] = date_from
+    if date_to:
+        conditions.append("date(created_at) <= :date_to")
+        params["date_to"] = date_to
+    if status:
+        conditions.append("status = :status")
+        params["status"] = status
+
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     with get_db() as db:
-        if user_id:
-            rows = db.execute(text("""
-                SELECT id, title, original_filename, status, progress, progress_msg,
-                       analysis_result, report_path, error_msg, created_at, completed_at
-                FROM paper_tasks WHERE user_id = :uid ORDER BY created_at DESC LIMIT :lim
-            """), {"uid": user_id, "lim": limit}).fetchall()
-        else:
-            # 超级管理员视图：也读 report_path（之前漏了，导致 download 按钮不显示）
-            rows = db.execute(text("""
-                SELECT id, user_id, username, title, original_filename, status, progress, progress_msg,
-                       report_path, error_msg, created_at, completed_at
-                FROM paper_tasks ORDER BY created_at DESC LIMIT :lim
-            """), {"lim": limit}).fetchall()
+        total = int(db.execute(
+            text(f"SELECT COUNT(*) FROM paper_tasks {where_clause}"), params,
+        ).scalar() or 0)
+        rows = db.execute(text(f"""
+            SELECT id, user_id, username, title, original_filename, status, progress,
+                   progress_msg, analysis_result, report_path, error_msg, created_at, completed_at
+            FROM paper_tasks {where_clause}
+            ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
+        """), params).fetchall()
         tasks = []
         for r in rows:
             t = dict(r._mapping)
@@ -1552,7 +1582,18 @@ def get_paper_tasks(user_id: Optional[int] = None, limit: int = 20) -> List[Dict
                 fname = os.path.basename(t["report_path"])
                 t["report_url"] = f"/files/reports/{fname}"
             tasks.append(t)
-        return tasks
+        return {
+            "items": tasks,
+            "total": total,
+            "page": max(1, int(page)),
+            "page_size": params["limit"],
+            "pages": max(1, (total + params["limit"] - 1) // params["limit"]),
+        }
+
+
+def get_paper_tasks(user_id: Optional[int] = None, limit: int = 20) -> List[Dict[str, Any]]:
+    """兼容旧调用：获取最新论文任务列表。"""
+    return query_paper_tasks(user_id=user_id, page_size=limit)["items"]
 
 
 def get_paper_task(task_id: int) -> Optional[Dict[str, Any]]:
@@ -1578,6 +1619,16 @@ def update_paper_task(task_id: int, **kwargs) -> bool:
     with get_db() as db:
         db.execute(text(f"UPDATE paper_tasks SET {set_clause} WHERE id = :id"), updates)
         return True
+
+
+def delete_terminal_paper_task(task_id: int) -> bool:
+    """仅删除已完成或失败的论文任务，避免与后台处理竞争。"""
+    with get_db() as db:
+        result = db.execute(text("""
+            DELETE FROM paper_tasks
+            WHERE id = :id AND status IN ('completed', 'failed')
+        """), {"id": task_id})
+        return bool(result.rowcount)
 
 
 def get_pending_paper_task() -> Optional[Dict[str, Any]]:
