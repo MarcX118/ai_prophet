@@ -59,6 +59,7 @@ __pycache__/
 data/
 *.bak
 images.tar
+ai-prophet-*.tar
 
 # 测试产物
 tests/screenshots/

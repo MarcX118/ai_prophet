@@ -26,12 +26,17 @@ async function checkAuth() {
     document.getElementById('userDisplayName').textContent = currentUser.username;
     document.getElementById('userRoleBadge').textContent = getRoleName(currentUser.role);
     showAppropriateMenu();
-    const initialPage = ['admin', 'super_admin'].includes(currentUser.role) ? 'dashboard' :
+    let initialPage = ['admin', 'super_admin'].includes(currentUser.role) ? 'dashboard' :
       (currentUser.role === 'reviewer' ? 'review' : 'paper');
+    const requestedPage = new URLSearchParams(window.location.search).get('page');
+    if (requestedPage === 'review' && ['reviewer', 'admin', 'super_admin'].includes(currentUser.role)) {
+      initialPage = 'review';
+    }
     navigateTo(initialPage);
     return true;
   } catch (e) {
-    window.location.href = '/login.html';
+    const next = `${window.location.pathname}${window.location.search}`;
+    window.location.href = `/login.html?next=${encodeURIComponent(next)}`;
     return false;
   }
 }

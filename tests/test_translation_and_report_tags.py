@@ -62,7 +62,7 @@ def test_daily_report_uses_controlled_tags_as_keywords(tmp_path, monkeypatch):
     monkeypatch.setattr("doc_gen.REPORTS_DIR", str(tmp_path))
     path = generate_daily_report_pdf(items, datetime.datetime(2026, 8, 3, 9, 0))
     try:
-        assert os.path.basename(path) == "每日AI早报-2026.08.03.pdf"
+        assert os.path.basename(path) == "每日AI早报-2026.08.03-090000-000000.pdf"
         text = "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
         assert "行业动态" in text
         assert "计算机视觉" in text

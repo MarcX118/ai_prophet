@@ -252,7 +252,9 @@ def _pdf_document(filepath: str, title: str) -> SimpleDocTemplate:
 def generate_daily_report_pdf(items: List[Dict[str, Any]], generated_at: datetime.datetime) -> str:
     """生成适合企微阅读的 TOP 10 PDF 早报。"""
     styles = _styles()
-    filename = f"每日AI早报-{generated_at:%Y.%m.%d}.pdf"
+    # 同一天可能存在定时、手动补发等多次正式推送。文件名必须唯一，
+    # 否则后一次生成会覆盖前一次 PDF，历史记录也会因 filename 唯一键被更新。
+    filename = f"每日AI早报-{generated_at:%Y.%m.%d-%H%M%S-%f}.pdf"
     filepath = os.path.join(REPORTS_DIR, filename)
     story: List[Any] = [
         Paragraph("AI先知 · 每日AI早报", styles["title"]),

@@ -149,8 +149,11 @@ def daily_report_gen_node(
     desc: 从本轮采集且审核通过的资讯中选取最重要的前十条，生成快速扫读 PDF 早报
     integrations: 本地文件存储, SQLite数据库
     """
-    is_daily_report = getattr(state, "workflow_mode", "daily_news") != "hourly_collect"
-    approved_pending = get_review_approved_pending(100) if is_daily_report else []
+    if getattr(state, "workflow_mode", "daily_news") == "hourly_collect":
+        logger.info("增量采集流程不生成早报，跳过 PDF 生成")
+        return DailyReportGenOutput(daily_report_url="")
+
+    approved_pending = get_review_approved_pending(100)
     report_items = _report_items(state, approved_pending)
     if not report_items:
         logger.info("本轮没有审核通过的资讯，不生成早报")

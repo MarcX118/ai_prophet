@@ -7,11 +7,6 @@ echo "======================================"
 
 export PYTHONPATH=/app/src:$PYTHONPATH
 
-# 兼容旧配置文件字段名：WECHAT_REVIEW_URL -> REVIEW_WEBHOOK_URL（代码读取的是后者）
-if [ -z "${REVIEW_WEBHOOK_URL:-}" ] && [ -n "${WECHAT_REVIEW_URL:-}" ]; then
-    export REVIEW_WEBHOOK_URL="$WECHAT_REVIEW_URL"
-fi
-
 # 确保数据目录存在
 mkdir -p "${DATA_DIR:-/data}/papers" "${DATA_DIR:-/data}/reports"
 

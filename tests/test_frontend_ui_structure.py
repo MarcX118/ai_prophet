@@ -80,3 +80,13 @@ def test_login_and_console_share_the_eye_brand():
     assert "loginEyeGradient" in login
     assert "eyeGradient" in console
     assert "🔮" not in login
+
+
+def test_review_login_link_redirects_to_requested_review_page():
+    login = (ROOT / "static" / "login.html").read_text(encoding="utf-8")
+    script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+
+    assert "function nextUrl()" in login
+    assert "!n.startsWith('//')" in login
+    assert "requestedPage === 'review'" in script
+    assert "encodeURIComponent(next)" in script

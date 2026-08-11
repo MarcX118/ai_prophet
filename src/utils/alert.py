@@ -20,7 +20,7 @@ _lock = threading.Lock()
 
 def _alert_webhook() -> str:
     """告警通道：优先 ALERT_WEBHOOK_URL，缺省复用审核群"""
-    return os.getenv("ALERT_WEBHOOK_URL", "") or os.getenv("REVIEW_WEBHOOK_URL", "")
+    return os.getenv("ALERT_WEBHOOK_URL", "") or os.getenv("WECHAT_REVIEW_URL", "")
 
 
 def send_alert(alert_type: str, message: str, detail: str = "") -> bool:

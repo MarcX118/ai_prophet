@@ -55,6 +55,7 @@
 LLM_API_KEY=sk-xxxxxxxxxxxxxxxx      # 替换为你的 DeepSeek API Key
 DEFAULT_ADMIN_PASSWORD=一段强密码    # 初次启动前修改
 PUBLIC_BASE_URL=http://服务器IP:8080 # 企微卡片中的完整访问地址
+WECHAT_REVIEW_URL=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=审核群机器人key
 ```
 其他配置通常保持默认即可。
 
@@ -143,7 +144,7 @@ compose 自定义网络的容器内置 DNS 没有上游服务器，容器内所�
 修改 `.env` 中的 `PORT=80`，例如改成 `PORT=8080`，然后 `docker compose up -d`，访问 http://localhost:8080 。
 
 ### Q4: 如何推送到企业微信群？
-在企业微信群里添加「群机器人」，复制 Webhook URL，填入 `.env` 的 `WECHAT_WEBHOOK_URL=` 即可。每日早报会自动推送到群里。
+在企业微信群里添加「群机器人」，早报群地址填入 `.env` 的 `WECHAT_WEBHOOK_URL=`，审核群地址填入 `WECHAT_REVIEW_URL=`。审核通知卡片中的链接会引导用户登录后直达人工审核页。
 
 ### Q5: 是否支持 PostgreSQL？
 当前单容器版本以 SQLite 为正式且唯一支持的数据库，不再提供 PostgreSQL 部署路径。

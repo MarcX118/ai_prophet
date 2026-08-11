@@ -129,7 +129,8 @@ def _build_review_alert_card(item: Dict[str, Any]) -> str:
     # 企微群机器人是单向推送，审核操作请前往Web审核台完成
     base_url: str = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
     if base_url:
-        lines.append(f"请前往 [审核台]({base_url}/index.html) 处理该条目（编号 #{item_id}）：")
+        login_url = f"{base_url}/login.html?next=%2Findex.html%3Fpage%3Dreview"
+        lines.append(f"请 [立即登录并处理审核]({login_url})（编号 #{item_id}）：")
     else:
         lines.append(f"请登录系统进入「人工审核」页面处理该条目（编号 #{item_id}）：")
     lines.append("")
@@ -159,9 +160,9 @@ def wechat_push_node(state: WechatPushInput, config: RunnableConfig, runtime: Ru
 
     if not webhook_url:
         webhook_url = os.getenv("WECHAT_WEBHOOK_URL", "")
-    # 审核群Webhook同样支持环境变量兜底（否则存疑通知永远发不出去）
+    # 审核群 Webhook 使用统一环境变量 WECHAT_REVIEW_URL。
     if not review_webhook_url:
-        review_webhook_url = os.getenv("REVIEW_WEBHOOK_URL", "")
+        review_webhook_url = os.getenv("WECHAT_REVIEW_URL", "")
 
     push_messages: list[dict[str, Any]] = []
 

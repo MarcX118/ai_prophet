@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 WECHAT_WEBHOOK_URL = os.getenv("WECHAT_WEBHOOK_URL", "")
-REVIEW_WEBHOOK_URL = os.getenv("REVIEW_WEBHOOK_URL", "")
+WECHAT_REVIEW_URL = os.getenv("WECHAT_REVIEW_URL", "")
 
 # 调度时间可配置（需求1000091）：
 # DAILY_REPORT_TIME=HH:MM 每日早报时间（默认09:00）
@@ -125,7 +125,7 @@ def _do_daily_news():
     result = _run_news_task("daily_news", {
         "workflow_mode": "daily_news",
         "wechat_webhook_url": WECHAT_WEBHOOK_URL,
-        "review_webhook_url": REVIEW_WEBHOOK_URL,
+        "review_webhook_url": WECHAT_REVIEW_URL,
         "trigger_source": "schedule",
         "skip_wechat_push": not bool(WECHAT_WEBHOOK_URL)
     })
@@ -141,9 +141,9 @@ def _do_incremental_collect():
         # 增量采集：不推早报摘要（wechat_push_node 按 trigger_source 判断），
         # 仅将存疑内容推送到审核群
         "wechat_webhook_url": "",
-        "review_webhook_url": REVIEW_WEBHOOK_URL,
+        "review_webhook_url": WECHAT_REVIEW_URL,
         "trigger_source": "incremental",
-        "skip_wechat_push": not bool(REVIEW_WEBHOOK_URL)
+        "skip_wechat_push": not bool(WECHAT_REVIEW_URL)
     })
     if result:
         logger.info("增量采集完成")

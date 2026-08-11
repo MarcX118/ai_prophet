@@ -138,17 +138,51 @@ def test_hourly_report_does_not_consume_review_approved_pending(monkeypatch):
 
     class State:
         workflow_mode = "hourly_collect"
-        filtered_news = []
-        audit_results = []
+        filtered_news = [{
+            "title": "增量采集资讯",
+            "summary": "该内容不能生成或覆盖早报。",
+            "url": "https://example.com/incremental",
+        }]
+        audit_results = [{
+            "url": "https://example.com/incremental",
+            "audit_level": "通过",
+            "fact_check": "通过",
+        }]
 
     monkeypatch.setattr(
         report_module,
         "get_review_approved_pending",
         lambda limit: (_ for _ in ()).throw(AssertionError("增量流程不应读取人工待发池")),
     )
+    monkeypatch.setattr(
+        report_module,
+        "_report_items",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("增量流程不应构建早报内容")),
+    )
 
     output = report_module.daily_report_gen_node(State(), None, None)
     assert output.daily_report_url == ""
+
+
+def test_multiple_pushed_reports_on_same_day_are_kept_separately(tmp_path, monkeypatch):
+    _isolated_database(tmp_path, monkeypatch)
+    monkeypatch.setattr(database, "DATA_DIR", str(tmp_path))
+    reports_dir = tmp_path / "reports"
+    reports_dir.mkdir()
+    filenames = [
+        "每日AI早报-2026.08.11-090000-000001.pdf",
+        "每日AI早报-2026.08.11-093000-000002.pdf",
+    ]
+    for index, filename in enumerate(filenames, start=1):
+        (reports_dir / filename).write_bytes(b"%PDF-1.4\n" + bytes([index]))
+        saved = database.record_daily_report_pushed(
+            f"/files/reports/{filename}", news_count=index,
+        )
+        assert saved and saved["filename"] == filename
+
+    reports = database.get_daily_reports()
+    assert len(reports) == 2
+    assert {report["filename"] for report in reports} == set(filenames)
 
 
 def test_source_collection_summary_is_not_mislabeled_as_audit_record(tmp_path, monkeypatch):
