@@ -646,6 +646,11 @@ async def api_test_news_source(
     return await _test_news_source_connectivity(req)
 
 
+def _source_failure_detail(failures: List[str]) -> str:
+    """合并连通性重试错误，相同 URL 和原因只向用户展示一次。"""
+    return "；".join(list(dict.fromkeys(failures))[-4:]) or "未知网络错误"
+
+
 async def _test_news_source_connectivity(req: NewsSourceRequest) -> dict:
     """执行真实连通性和响应格式校验；新增、编辑和手动测试共用。"""
     import asyncio
@@ -703,7 +708,8 @@ async def _test_news_source_connectivity(req: NewsSourceRequest) -> dict:
                 break
 
     if not body:
-        detail = "；".join(failures[-4:]) or "未知网络错误"
+        # 同一候选地址会重试，面向用户只展示一次相同错误。
+        detail = _source_failure_detail(failures)
         logger.warning(f"资讯源测试失败: url={url}, detail={detail}")
         return {
             "success": False,

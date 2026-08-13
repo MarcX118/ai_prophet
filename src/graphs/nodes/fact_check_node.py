@@ -22,6 +22,24 @@ from database import (
 logger = logging.getLogger(__name__)
 
 
+def _review_explanation(item: Dict[str, Any]) -> tuple[str, str]:
+    """生成面向审核员的短原因和详细分析，避免同一句话重复展示。"""
+    audit_reason = str(item.get("audit_reason") or "").strip()
+    fact_reason = str(item.get("fact_reason") or "").strip()
+    fact_suspicious = str(item.get("fact_check") or "") == "存疑"
+    if fact_suspicious and fact_reason:
+        summary = "标题与摘要的一致性或事实表述需要核实"
+        analysis = fact_reason
+        if audit_reason and audit_reason != fact_reason:
+            analysis = f"内容规则：{audit_reason}；事实核查：{fact_reason}"
+        return summary, analysis
+    if item.get("matched_words"):
+        return "内容命中敏感词规则，需要人工判断语境", audit_reason
+    if audit_reason:
+        return "内容安全规则存在存疑项，需要人工核实", audit_reason
+    return "内容需要人工核实", fact_reason
+
+
 def _parse_json_list(text: str) -> Optional[List[Dict[str, Any]]]:
     """增强JSON解析：处理Markdown代码块包裹、前后缀文本等情况"""
     text = text.strip()
@@ -207,6 +225,7 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
                 logger.warning(f"审核队列查重失败: {e}")
 
             source_name: str = str(news.get("site_name", item.get("site_name", "")))
+            audit_summary, audit_analysis = _review_explanation(item)
             review_data: Dict[str, Any] = {
                 "news_url": url,
                 "title": str(news.get("title", item.get("title", ""))),
@@ -222,6 +241,8 @@ def fact_check_node(state: FactCheckInput, config: RunnableConfig, runtime: Runt
                 "relevance_score": news.get("relevance_score", 0.5),
                 "audit_level": str(item.get("audit_level", "存疑")),
                 "audit_reason": str(item.get("audit_reason") or item.get("fact_reason") or "内容安全规则命中"),
+                "audit_summary": audit_summary,
+                "audit_analysis": audit_analysis,
                 "matched_words": list(item.get("matched_words") or []),
                 "matches": list(item.get("matches") or []),
                 "fact_check": str(item.get("fact_check") or ""),

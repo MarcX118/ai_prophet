@@ -4,6 +4,9 @@ import os
 from pypdf import PdfReader
 
 from graphs.nodes.daily_report_gen_node import _report_items
+import pytest
+
+from graphs.nodes import news_translate_node as translate_module
 from graphs.nodes.news_translate_node import _reconcile_translations
 from graphs.nodes.sensitive_check_node import sensitive_check_node
 from doc_gen import generate_daily_report_pdf
@@ -73,7 +76,7 @@ def test_daily_report_uses_controlled_tags_as_keywords(tmp_path, monkeypatch):
             os.remove(path)
 
 
-def test_degraded_translation_is_routed_to_review(monkeypatch):
+def test_translation_degradation_is_not_treated_as_content_suspicion(monkeypatch):
     class State:
         translated_news = [{
             "title": "AI资讯｜Untranslated title",
@@ -84,5 +87,44 @@ def test_degraded_translation_is_routed_to_review(monkeypatch):
 
     monkeypatch.setattr("graphs.nodes.sensitive_check_node._load_active_words", lambda: [])
     output = sensitive_check_node(State(), None, None)
-    assert output.audit_results[0]["audit_level"] == "存疑"
-    assert "转人工审核" in output.audit_results[0]["audit_reason"]
+    assert output.audit_results[0]["audit_level"] == "通过"
+    assert "翻译" not in output.audit_results[0]["audit_reason"]
+
+
+def test_translation_retries_missing_item_instead_of_sending_it_to_review(monkeypatch):
+    class State:
+        filtered_news = [{
+            "title": "English title",
+            "snippet": "English summary",
+            "url": "https://example.com/retry",
+            "tags": [],
+        }]
+
+    responses = [[], [{
+        "title": "完整中文标题",
+        "snippet": "这是补译后的完整中文摘要。",
+        "url": "https://example.com/retry",
+    }]]
+    monkeypatch.setattr(
+        translate_module, "_translate_batch", lambda *args, **kwargs: responses.pop(0)
+    )
+
+    output = translate_module.news_translate_node(State(), None, None)
+
+    assert output.filtered_news[0]["translation_degraded"] is False
+    assert output.filtered_news[0]["title_cn"] == "完整中文标题"
+
+
+def test_translation_fails_after_retries_remain_incomplete(monkeypatch):
+    class State:
+        filtered_news = [{
+            "title": "English title",
+            "snippet": "English summary",
+            "url": "https://example.com/fail",
+            "tags": [],
+        }]
+
+    monkeypatch.setattr(translate_module, "_translate_batch", lambda *args, **kwargs: [])
+
+    with pytest.raises(RuntimeError, match="AI翻译.*仍有 1 条不完整"):
+        translate_module.news_translate_node(State(), None, None)

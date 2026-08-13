@@ -77,6 +77,23 @@ def _reconcile_translations(
     return reconciled
 
 
+def _translate_batch(
+    items: List[Dict[str, Any]], system_prompt: str, user_prompt_template: str,
+    temperature: float, max_tokens: int,
+) -> List[Dict[str, Any]]:
+    """调用模型翻译一批资讯并规范化返回结构。"""
+    user_prompt = Template(user_prompt_template).render({
+        "filtered_news": json.dumps(items, ensure_ascii=False),
+    })
+    result = chat_completion_with_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
+    return _translation_items(result)
+
+
 def news_translate_node(state: NewsTranslateInput, config: RunnableConfig, runtime: Runtime[Context]) -> NewsTranslateOutput:
     """
     title: 专业翻译
@@ -97,33 +114,53 @@ def news_translate_node(state: NewsTranslateInput, config: RunnableConfig, runti
     sp: str = _cfg.get("sp", "")
     up: str = _cfg.get("up", "")
 
-    # 渲染用户提示词
-    news_json: str = json.dumps(filtered_news, ensure_ascii=False)
-    up_tpl = Template(up)
-    user_prompt: str = up_tpl.render({"filtered_news": news_json})
-
     temperature: float = float(llm_config.get("temperature", 0.2))
     max_tokens: int = int(llm_config.get("max_completion_tokens", 8192))
 
-    # 调用大模型
+    # 先整批翻译；对模型漏项或不完整项再单独重试，翻译失败不应转嫁给人工内容审核。
     translated_news: List[Dict[str, Any]] = []
     try:
-        result = chat_completion_with_json(
-            system_prompt=sp,
-            user_prompt=user_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        translated_news = _translation_items(result)
+        translated_news = _translate_batch(filtered_news, sp, up, temperature, max_tokens)
     except Exception as e:
-        logger.warning(f"翻译LLM调用失败，使用原文: {e}")
+        logger.warning(f"翻译LLM整批调用失败，将逐条重试: {e}")
 
     enriched_news = _reconcile_translations(filtered_news, translated_news)
+    for retry in range(2):
+        missing_urls = {
+            str(item.get("url") or "")
+            for item in enriched_news if item.get("translation_degraded")
+        }
+        if not missing_urls:
+            break
+        missing_items = [
+            item for item in filtered_news if str(item.get("url") or "") in missing_urls
+        ]
+        logger.warning("发现 %s 条翻译不完整，执行第 %s 次逐项补译", len(missing_items), retry + 1)
+        for item in missing_items:
+            try:
+                translated_news.extend(
+                    _translate_batch([item], sp, up, temperature, max_tokens)
+                )
+            except Exception as error:
+                logger.warning("资讯补译失败 (%s): %s", item.get("url", ""), error)
+        # 后返回的补译结果应覆盖整批调用中的不完整结果。
+        latest_by_url: Dict[str, Dict[str, Any]] = {}
+        for translated in translated_news:
+            url = str(translated.get("url") or "").strip()
+            if url:
+                latest_by_url[url] = translated
+        enriched_news = _reconcile_translations(filtered_news, list(latest_by_url.values()))
+
+    degraded_items = [item for item in enriched_news if item.get("translation_degraded")]
+    if degraded_items:
+        urls = "、".join(str(item.get("url") or "未知URL") for item in degraded_items[:3])
+        raise RuntimeError(
+            f"AI翻译在整批调用和逐项重试后仍有 {len(degraded_items)} 条不完整：{urls}"
+        )
     translated_for_audit = [
         {**item, "title": item["title_cn"], "snippet": item["snippet_cn"]}
         for item in enriched_news
     ]
 
-    degraded = sum(bool(item.get("translation_degraded")) for item in enriched_news)
-    logger.info("翻译完成并按URL对账：输入 %s 条，输出 %s 条，降级 %s 条", len(filtered_news), len(enriched_news), degraded)
+    logger.info("翻译完成并按URL对账：输入 %s 条，完整输出 %s 条", len(filtered_news), len(enriched_news))
     return NewsTranslateOutput(translated_news=translated_for_audit, filtered_news=enriched_news)

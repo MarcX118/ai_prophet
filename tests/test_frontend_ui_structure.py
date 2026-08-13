@@ -90,3 +90,30 @@ def test_review_login_link_redirects_to_requested_review_page():
     assert "!n.startsWith('//')" in login
     assert "requestedPage === 'review'" in script
     assert "encodeURIComponent(next)" in script
+
+
+def test_source_connectivity_result_is_shown_only_once():
+    script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    function_body = script.split("async function testSourceById", 1)[1].split(
+        "function openSourceEditor", 1
+    )[0]
+
+    assert "setSourceTestResult(resultBox, r.message, r.success)" in function_body
+    assert "setSourceTestResult(resultBox, '测试失败：' + e.message, false)" in function_body
+    assert "showToast(r.message" not in function_body
+    assert "showToast('测试失败:" not in function_body
+
+
+def test_review_panel_separates_short_reason_analysis_and_evidence():
+    script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    evidence_body = script.split("function auditEvidenceHtml", 1)[1].split(
+        "async function loadReviews", 1
+    )[0]
+
+    assert "shortReason" in evidence_body
+    assert "[item.summary, item.audit_analysis]" in evidence_body
+    assert "详细分析" in evidence_body
+    assert "核查建议" in evidence_body
+    assert "规则依据" in evidence_body
+    assert "命中位置：" in evidence_body
+    assert "function reviewSummaryHtml" not in script

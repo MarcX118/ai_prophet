@@ -11,6 +11,19 @@ from graphs.nodes.sensitive_check_node import (
 from graphs.nodes.wechat_push_node import _build_review_alert_card
 
 
+def test_review_explanation_separates_short_reason_from_detailed_analysis():
+    summary, analysis = fact_module._review_explanation({
+        "audit_level": "通过",
+        "audit_reason": "",
+        "fact_check": "存疑",
+        "fact_reason": "标题声称性能提升50%，但摘要没有提供对照实验或数据来源。",
+    })
+
+    assert summary == "标题与摘要的一致性或事实表述需要核实"
+    assert "对照实验" in analysis
+    assert summary != analysis
+
+
 def test_sensitive_category_drives_harmful_classification_and_keeps_positions():
     result = _check_sensitive(
         "普通标题包含自定义危险词",

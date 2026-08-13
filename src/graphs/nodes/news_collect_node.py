@@ -259,8 +259,6 @@ def _fetch_rss_source(source: dict, timeout: int) -> List[Dict[str, Any]]:
     xml_text = _http_get(url, timeout, raise_on_failure=True)
     
     items = _parse_rss_xml(xml_text, source_name, max_items)
-    if not items:
-        raise RuntimeError("响应成功，但未解析到有效 RSS/Atom 条目")
     logger.info(f"RSS源 [{source_name}] 采集 {len(items)} 条")
     return items
 
@@ -375,50 +373,47 @@ def _filter_incremental_items(items: List[Dict[str, Any]], last_fetched: Any) ->
 def _duckduckgo_search(query: str, max_results: int = 5) -> List[Dict[str, Any]]:
     """使用DuckDuckGo HTML搜索"""
     items: List[Dict[str, Any]] = []
-    try:
-        encoded_q = urllib.parse.quote(query)
-        url = f"https://html.duckduckgo.com/html/?q={encoded_q}"
-        html = _http_get(url, timeout=15, headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        })
-        if not html:
-            return items
+    encoded_q = urllib.parse.quote(query)
+    url = f"https://html.duckduckgo.com/html/?q={encoded_q}"
+    html = _http_get(url, timeout=15, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }, raise_on_failure=True)
+    if not html:
+        return items
         
-        # 简单正则解析DuckDuckGo HTML结果
-        # 结果格式: <a class="result__a" href="...">title</a> ... <a class="result__snippet">snippet</a>
-        result_blocks = re.findall(
-            r'<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>.*?'
-            r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>',
-            html, re.DOTALL
-        )
+    # 简单正则解析DuckDuckGo HTML结果
+    # 结果格式: <a class="result__a" href="...">title</a> ... <a class="result__snippet">snippet</a>
+    result_blocks = re.findall(
+        r'<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>.*?'
+        r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>',
+        html, re.DOTALL
+    )
         
-        for href, title_html, snippet_html in result_blocks[:max_results]:
-            title = _strip_html(title_html).strip()
-            snippet = _strip_html(snippet_html).strip()
-            # DuckDuckGo使用uddg参数传递真实URL
-            if "uddg=" in href:
-                try:
-                    from urllib.parse import parse_qs, urlparse
-                    parsed = urlparse(href)
-                    qs = parse_qs(parsed.query)
-                    real_url = qs.get("uddg", [href])[0]
-                    href = urllib.parse.unquote(real_url)
-                except Exception:
-                    pass
+    for href, title_html, snippet_html in result_blocks[:max_results]:
+        title = _strip_html(title_html).strip()
+        snippet = _strip_html(snippet_html).strip()
+        # DuckDuckGo使用uddg参数传递真实URL
+        if "uddg=" in href:
+            try:
+                from urllib.parse import parse_qs, urlparse
+                parsed = urlparse(href)
+                qs = parse_qs(parsed.query)
+                real_url = qs.get("uddg", [href])[0]
+                href = urllib.parse.unquote(real_url)
+            except Exception:
+                pass
             
-            if title and href:
-                items.append({
-                    "title": title,
-                    "url": href,
-                    "snippet": snippet[:300],
-                    "site_name": urllib.parse.urlparse(href).netloc or "DuckDuckGo",
-                    "publish_time": "",
-                    "summary": snippet,
-                    "source_type": "web_search",
-                    "source_name": "Web搜索",
-                })
-    except Exception as e:
-        logger.warning(f"DuckDuckGo搜索 '{query}' 失败: {e}")
+        if title and href:
+            items.append({
+                "title": title,
+                "url": href,
+                "snippet": snippet[:300],
+                "site_name": urllib.parse.urlparse(href).netloc or "DuckDuckGo",
+                "publish_time": "",
+                "summary": snippet,
+                "source_type": "web_search",
+                "source_name": "Web搜索",
+            })
     
     return items
 
@@ -434,9 +429,12 @@ def _fetch_web_search_source(source: dict) -> List[Dict[str, Any]]:
     if not keywords:
         return items
 
+    successful_queries = 0
+    failures: List[str] = []
     for keyword in keywords:
         try:
             results = _duckduckgo_search(keyword, max_items)
+            successful_queries += 1
             for item in results:
                 url: str = item.get("url", "")
                 if url and url not in seen_urls:
@@ -445,6 +443,10 @@ def _fetch_web_search_source(source: dict) -> List[Dict[str, Any]]:
                     items.append(item)
         except Exception as e:
             logger.warning(f"Web搜索关键词 '{keyword}' 失败: {e}")
+            failures.append(f"{keyword}: {e}")
+
+    if not successful_queries and failures:
+        raise RuntimeError("；".join(failures[:3]))
 
     logger.info(f"Web搜索源 [{source_name}] 采集 {len(items)} 条")
     return items
@@ -488,8 +490,6 @@ def news_collect_node(
                 source_items = _fetch_web_search_source(source)
             else:
                 raise ValueError(f"不支持的资讯源类型：{source_type}")
-            if not source_items:
-                status, failure_reason = "failed", "请求完成，但没有返回可解析内容"
         except Exception as e:
             status, failure_reason, source_items = "failed", str(e), []
         if status == "success" and state.workflow_mode == "hourly_collect":

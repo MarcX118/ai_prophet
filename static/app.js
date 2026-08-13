@@ -268,13 +268,29 @@ function auditEvidenceHtml(item) {
   const positions = matches.map(m =>
     `${escapeHtml(m.word || '')}[${Number(m.start)}:${Number(m.end)}] · ${escapeHtml(m.category || 'general')}`
   ).join('；');
+  const rawReason = String(item.audit_summary || item.audit_reason || '内容需要人工核实').trim();
+  const reasonMatch = rawReason.match(/^.*?[。！？!?](?:\s|$)/);
+  const shortReason = (reasonMatch ? reasonMatch[0] : rawReason).slice(0, 100);
+  const analysisParts = [item.summary, item.audit_analysis]
+    .map(value => String(value || '').trim())
+    .filter((value, index, values) =>
+      value && value !== shortReason && value !== rawReason && values.indexOf(value) === index
+    );
+  const factReason = String(item.fact_reason || '').trim();
+  const showFactReason = factReason && factReason !== shortReason && factReason !== rawReason
+    && !analysisParts.includes(factReason);
+  const hasDetails = analysisParts.length || showFactReason || words.length || positions;
   return `
-    <div style="margin:10px 0;padding:10px 12px;border-left:3px solid ${levelColor};background:rgba(248,113,113,.08)">
-      <strong style="color:${levelColor}">${escapeHtml(level)}</strong>
-      ${item.audit_reason ? `<div style="margin-top:5px">${escapeHtml(item.audit_reason)}</div>` : ''}
-      ${words.length ? `<div style="margin-top:5px">命中词：${words.map(escapeHtml).join('、')}</div>` : ''}
-      ${positions ? `<div style="margin-top:5px;font-size:12px;color:var(--text-muted)">位置：${positions}</div>` : ''}
-    </div>`;
+    <div style="margin:10px 0 0;padding:10px 12px;border-left:3px solid ${levelColor};background:rgba(251,191,36,.08)">
+      <div><strong style="color:${levelColor}">${escapeHtml(level)}</strong><span style="margin-left:8px;color:${levelColor}">${escapeHtml(shortReason)}</span></div>
+    </div>
+    ${hasDetails ? `
+      <div style="padding:10px 12px 4px;font-size:12px;line-height:1.75;color:var(--text-muted)">
+        ${analysisParts.length ? `<div><strong style="color:var(--text-secondary)">详细分析</strong></div>${analysisParts.map(value => `<div style="margin-top:4px">${escapeHtml(value)}</div>`).join('')}` : ''}
+        ${showFactReason ? `<div style="margin-top:7px"><strong style="color:var(--text-secondary)">核查建议</strong></div><div style="margin-top:4px">${escapeHtml(factReason)}</div>` : ''}
+        ${words.length ? `<div style="margin-top:7px"><strong style="color:var(--text-secondary)">规则依据</strong>：命中词 ${words.map(escapeHtml).join('、')}</div>` : ''}
+        ${positions ? `<div style="margin-top:3px">命中位置：${positions}</div>` : ''}
+      </div>` : ''}`;
 }
 
 async function loadReviews() {
@@ -294,7 +310,6 @@ async function loadReviews() {
           <span class="time">${formatDate(item.created_at)}</span>
         </div>
         <h4>${escapeHtml(item.translated_title || item.title)}</h4>
-        ${item.summary ? `<p class="summary">${escapeHtml(item.summary)}</p>` : ''}
         ${auditEvidenceHtml(item)}
         <div class="review-actions">
           <button class="btn-approve" onclick="handleReview(${item.id}, 'approve')">✅ 通过</button>
@@ -613,10 +628,8 @@ async function testSourceById(sourceId, btn) {
   try {
     const r = await testSource(source.url, source.source_type);
     setSourceTestResult(resultBox, r.message, r.success);
-    showToast(r.message, r.success ? 'success' : 'error');
   } catch (e) {
     setSourceTestResult(resultBox, '测试失败：' + e.message, false);
-    showToast('测试失败: ' + e.message, 'error');
   }
   finally { btn.disabled = false; btn.textContent = orig; }
 }

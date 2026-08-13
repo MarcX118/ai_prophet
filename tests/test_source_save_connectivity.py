@@ -3,6 +3,15 @@ import pytest
 import main
 
 
+def test_repeated_connectivity_failures_are_shown_once():
+    detail = main._source_failure_detail([
+        "https://example.com/feed: 连接超时",
+        "https://example.com/feed: 连接超时",
+    ])
+
+    assert detail == "https://example.com/feed: 连接超时"
+
+
 @pytest.mark.asyncio
 async def test_add_source_rejects_failed_connectivity(monkeypatch):
     request = main.NewsSourceRequest(name="bad", url="https://bad.test/feed", source_type="rss")

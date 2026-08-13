@@ -52,6 +52,22 @@ _running = False
 _news_task_lock = threading.Lock()
 
 
+def _collection_status(run_id: int) -> tuple[str, str, dict]:
+    """按来源请求结果判定采集状态，资讯数量为 0 仍可代表正常无更新。"""
+    if not run_id:
+        # 执行记录创建失败时没有来源明细可汇总，不能据此误报采集失败。
+        return "success", "", {"total": 0, "succeeded": 0, "failed": 0}
+    stats = database.get_source_collection_run_stats(run_id)
+    total, succeeded, failed = stats["total"], stats["succeeded"], stats["failed"]
+    if total == 0:
+        return "failed", "未执行任何启用的资讯源", stats
+    if succeeded == 0:
+        return "failed", f"全部 {failed} 个资讯源请求失败", stats
+    if failed:
+        return "partial", f"{failed}/{total} 个资讯源请求失败", stats
+    return "success", "", stats
+
+
 def _execute_news_task(task_type: str, invoke_args: dict):
     """统一任务执行器：执行记录（task_runs）+ 采集全失败/任务异常统一告警"""
     from utils.alert import send_alert
@@ -67,30 +83,35 @@ def _execute_news_task(task_type: str, invoke_args: dict):
         result = main_graph.invoke(invoke_args)
         collected = len(result.get("raw_news") or [])
         filtered = len(result.get("filtered_news") or [])
-        if collected == 0:
-            # 采集全失败：告警 + 记为failed
-            send_alert("collect_failed", f"{task_type}: 所有资讯源采集失败（0条）",
-                       "请检查网络与资讯源配置")
+        collection_status, collection_message, _ = _collection_status(run_id)
+        if collection_status == "failed":
+            # 只有全部来源真实请求失败（或没有启用来源）才告警；正常无更新不告警。
+            send_alert("collect_failed", f"{task_type}: 资讯源采集失败",
+                       collection_message or "请检查网络与资讯源配置")
             if run_id:
-                database.finish_task_run(run_id, "failed", 0, 0, "采集0条")
+                database.finish_task_run(
+                    run_id, "failed", collected, filtered, collection_message,
+                )
         elif task_type == "daily_news":
             report_url = str(result.get("daily_report_url") or "")
             push_result = str(result.get("wechat_push_result") or "")
             if not report_url:
-                status = "failed"
-                error_msg = "未生成早报：本轮没有筛选并审核通过的资讯"
+                # 来源请求成功但没有更新、没有相关内容或没有审核通过项，均是正常空结果。
+                status = collection_status
+                error_msg = collection_message
             elif "成功1条" in push_result and "失败0条" in push_result:
-                status = "success"
-                error_msg = ""
+                status = collection_status
+                error_msg = collection_message
             else:
                 status = "failed"
                 error_msg = f"早报已生成但企微文件推送失败：{push_result or '无推送结果'}"
             if run_id:
                 database.finish_task_run(run_id, status, collected, filtered, error_msg)
         else:
-            status = "success" if filtered > 0 else "partial"
             if run_id:
-                database.finish_task_run(run_id, status, collected, filtered)
+                database.finish_task_run(
+                    run_id, collection_status, collected, filtered, collection_message,
+                )
         return result
     except Exception as e:
         logger.error(f"{task_type}任务失败: {e}", exc_info=True)

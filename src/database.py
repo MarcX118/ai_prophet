@@ -751,7 +751,12 @@ def _with_audit_evidence(item: Dict[str, Any]) -> Dict[str, Any]:
     except (TypeError, json.JSONDecodeError):
         snapshot = {}
     item["audit_level"] = str(snapshot.get("audit_level") or "存疑")
-    item["audit_reason"] = str(snapshot.get("audit_reason") or item.get("summary") or "")
+    audit_reason = str(snapshot.get("audit_reason") or item.get("summary") or "")
+    fact_reason = str(snapshot.get("fact_reason") or "")
+    item["audit_reason"] = audit_reason
+    item["audit_summary"] = str(snapshot.get("audit_summary") or audit_reason or fact_reason or "内容需要人工核实")
+    item["audit_analysis"] = str(snapshot.get("audit_analysis") or fact_reason or audit_reason)
+    item["fact_reason"] = fact_reason
     item["matched_words"] = list(snapshot.get("matched_words") or [])
     item["matches"] = list(snapshot.get("matches") or [])
     item.pop("fact_check_result", None)
@@ -922,6 +927,23 @@ def finish_task_run(run_id: int, status: str, items_collected: int = 0,
             WHERE id = :id
         """), {"s": status, "now": datetime.now(), "c": items_collected,
                "f": items_filtered, "e": error_msg[:1000], "id": run_id})
+
+
+def get_source_collection_run_stats(task_run_id: int) -> Dict[str, int]:
+    """汇总一轮采集的来源请求结果；0 条资讯不等同于请求失败。"""
+    with get_db() as db:
+        row = db.execute(text("""
+            SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS succeeded,
+                   SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
+            FROM source_collection_runs
+            WHERE task_run_id = :task_run_id
+        """), {"task_run_id": task_run_id}).fetchone()
+        return {
+            "total": int(row[0] or 0),
+            "succeeded": int(row[1] or 0),
+            "failed": int(row[2] or 0),
+        }
 
 
 def get_task_runs(task_type: Optional[str] = None, status: Optional[str] = None,
@@ -1350,7 +1372,11 @@ def insert_review_queue(news_id: int, item_type: str, content_snapshot: Dict[str
             "title": str(content_snapshot.get("title", ""))[:500] or "(无标题)",
             "url": url,
             "source": str(content_snapshot.get("site_name", "") or content_snapshot.get("source", ""))[:200],
-            "summary": str(content_snapshot.get("audit_reason", trigger_reason or ""))[:2000],
+            "summary": str(
+                content_snapshot.get("snippet_cn")
+                or content_snapshot.get("snippet")
+                or ""
+            )[:2000],
             "snapshot": json.dumps(content_snapshot, ensure_ascii=False),
             "now": datetime.now(),
         })

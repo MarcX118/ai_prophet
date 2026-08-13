@@ -219,9 +219,8 @@ def sensitive_check_node(state: SensitiveCheckInput, config: RunnableConfig, run
         combined_text: str = f"{title} {snippet}"
 
         result: Dict[str, Any] = _check_sensitive(combined_text, words)
-        translation_degraded = bool(item.get("translation_degraded"))
         audit_level = result["level"]
-        if (translation_degraded or word_load_failed) and audit_level == "通过":
+        if word_load_failed and audit_level == "通过":
             audit_level = "存疑"
         reasons: List[str] = []
         if result["matches"]:
@@ -230,8 +229,6 @@ def sensitive_check_node(state: SensitiveCheckInput, config: RunnableConfig, run
                 for m in result["matches"]
             )
             reasons.append(f"命中敏感词及位置：{positions}")
-        if translation_degraded:
-            reasons.append("中文翻译不完整，已保留原资讯并转人工审核")
         if word_load_failed:
             reasons.append("敏感词库读取失败，已按安全策略转人工审核")
         audit_item: Dict[str, Any] = {
@@ -240,7 +237,7 @@ def sensitive_check_node(state: SensitiveCheckInput, config: RunnableConfig, run
             "snippet": snippet,
             "audit_level": audit_level,
             "audit_reason": "；".join(reasons),
-            "translation_degraded": translation_degraded,
+            "translation_degraded": bool(item.get("translation_degraded")),
             "matched_words": result["matched_words"],
             "matches": result["matches"],
             "has_sensitive": result["has_sensitive"],
